@@ -1,3 +1,5 @@
+import { BUILDING_MODELS } from './buildings.js';
+
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 let W = 0, H = 0;
@@ -15,25 +17,79 @@ const S = {
 window.__S = S;
 const KIND_FILL = { building: null, wall: '#59616d', road: '#3d434d', water: '#26506b' };
 const OBST = ['#8d6e63', '#78909c', '#a1887f', '#607d8b', '#7e8f6a'];
+const PALETTE = [...OBST, '#6b7280', '#3d434d', '#26506b', '#c2a83e', '#8e44ad', '#e0e6ef', '#20242c'];
+const colorOf = b => b.color || (b.kind === 'building' ? OBST[(b.c || 0) % OBST.length] : (KIND_FILL[b.kind] || '#444'));
 const SNAP = 1;
 
 /* ---------- utils ---------- */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const snap = v => Math.round(v / SNAP) * SNAP;
 const r2 = v => Math.round(v * 100) / 100;
-function toast(msg, ms = 2200) { const t = $('toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toast._t); toast._t = setTimeout(() => t.style.opacity = 0, ms); }
+function hideToast() {
+  const t = $('toast');
+  clearTimeout(toast._t);
+  t.style.opacity = 0; t.dataset.live = '0';
+  $('toastcancel').hidden = true;
+  toast._cancel = null;
+}
+/* opts.onCancel renders a Cancel button in the toast; ms <= 0 keeps it up until hidden */
+function toast(msg, ms = 2200, opts = {}) {
+  const t = $('toast'), b = $('toastcancel');
+  $('toastmsg').textContent = msg;
+  t.style.opacity = 1;
+  clearTimeout(toast._t);
+  toast._cancel = opts.onCancel || null;
+  t.dataset.live = opts.onCancel ? '1' : '0';
+  b.hidden = !opts.onCancel;
+  if (opts.onCancel) {
+    b.textContent = opts.cancelLabel || 'Cancel';
+    b.onclick = () => { const f = toast._cancel; hideToast(); if (f) f(); };
+  }
+  if (ms > 0) toast._t = setTimeout(hideToast, ms);
+}
 function say(msg) { $('status').textContent = msg; }
+const abortErr = () => new DOMException('Aborted', 'AbortError');
+function sleep(ms, signal) {
+  return new Promise((res, rej) => {
+    if (signal?.aborted) return rej(abortErr());
+    const onAbort = () => { clearTimeout(id); rej(abortErr()); };
+    const id = setTimeout(() => { signal?.removeEventListener('abort', onAbort); res(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 async function api(url, opts) {
   const r = await fetch(url, opts);
   const txt = await r.text();
   let data; try { data = JSON.parse(txt); } catch { data = txt; }
-  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  if (!r.ok) {
+    const e = new Error((data && data.error) || r.statusText);
+    e.status = r.status;
+    e.retryable = r.status === 429 || r.status >= 500;
+    throw e;
+  }
   return data;
+}
+/* retry transient failures (5xx/429/network) with exponential backoff + jitter */
+const OSM_RETRY = { tries: 6, baseMs: 1000, maxMs: 20000 };
+async function apiWithBackoff(url, opts = {}, { signal, tries = OSM_RETRY.tries, onRetry } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api(url, { ...opts, signal });
+    } catch (e) {
+      if (e.name === 'AbortError' || signal?.aborted) throw abortErr();
+      const retryable = e.retryable ?? (e.status === undefined);
+      if (!retryable || attempt + 1 >= tries) throw e;
+      const wait = Math.min(OSM_RETRY.maxMs, OSM_RETRY.baseMs * 2 ** attempt) * (0.75 + Math.random() * 0.5);
+      if (onRetry) onRetry(attempt + 1, tries, wait, e);
+      await sleep(wait, signal);
+    }
+  }
 }
 const slug = s => String(s || 'map').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'map';
 const data = () => ({
   name: S.map.name, size: S.map.size, origin: S.map.origin, blocks: S.map.blocks,
   playerSpawns: S.map.playerSpawns, zombieSpawns: S.map.zombieSpawns, itemSpawns: S.map.itemSpawns,
+  ...(S.map.terrain ? { terrain: S.map.terrain } : {}),
   ...(S.map.drops ? { drops: S.map.drops } : {}), ...(S.map.waves ? { waves: S.map.waves } : {})
 });
 
@@ -123,7 +179,7 @@ function draw() {
       ctx.save();
       ctx.translate(csx, csy);
       ctx.rotate((b.rot || 0) * DEG);
-      ctx.fillStyle = b.kind === 'building' ? OBST[(b.c || 0) % OBST.length] : (KIND_FILL[b.kind] || '#444');
+      ctx.fillStyle = colorOf(b);
       ctx.fillRect(-w / 2, -d / 2, w, d);
       if (b.kind === 'building' && k > 3) {
         ctx.fillStyle = 'rgba(0,0,0,.18)';
@@ -434,7 +490,15 @@ insp.addEventListener('input', e => {
   else if (e.target.type === 'number') o[n] = clamp(+e.target.value || 0, n === 'w' || n === 'd' ? .2 : -1e4, 1e4);
   else o[n] = e.target.value;
   if (n === 'rot') o.rot = r2((((+e.target.value || 0) % 360) + 360) % 360);
-  if (n === 'kind' && e.target.value !== 'building') { o.h = e.target.value === 'road' || e.target.value === 'water' ? .06 : 3; o.solid = !(e.target.value === 'road' || e.target.value === 'water'); renderInsp(true); }
+  if (n === 'model') { if (e.target.value) o.model = e.target.value; else delete o.model; markDirty(); return; }
+  if (n === 'kind') {
+    if (e.target.value !== 'building') {
+      o.h = e.target.value === 'road' || e.target.value === 'water' ? .06 : 3;
+      o.solid = !(e.target.value === 'road' || e.target.value === 'water');
+      delete o.model;
+    }
+    markDirty(); renderInsp(true); return;
+  }
   if (n === 'size') { S.map.size = clamp(+e.target.value || 150, 20, 2000); }
   markDirty();
 });
@@ -448,6 +512,16 @@ insp.addEventListener('click', e => {
     renderInsp();
   }
   if (a === 'focus') { document.querySelector(`[data-k="${e.target.dataset.k}"]`)?.focus(); }
+  if (a === 'color') {
+    snapshot();
+    S.sel.color = e.target.dataset.c;
+    markDirty(); renderInsp();
+  }
+  if (a === 'color-auto') {
+    snapshot();
+    delete S.sel.color;
+    markDirty(); renderInsp();
+  }
 });
 function row(label, key, val, type = 'number', step = 1) {
   return `<div class="row"><label>${label}</label><input data-k="${key}" type="${type}" ${type === 'number' ? `step="${step}"` : ''} value="${val ?? ''}"></div>`;
@@ -460,13 +534,16 @@ function renderInsp(light) {
   if (S.selKind === 'block') {
     h = `<h3>Block</h3>
       <div class="row"><label>kind</label><select data-k="kind">${['building', 'wall', 'road', 'water'].map(k => `<option ${o.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      ${o.kind === 'building' ? `<div class="row"><label>model</label><select data-k="model"><option value="">Block (default)</option>${BUILDING_MODELS.map(m => `<option value="${m.id}" ${o.model === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>` : ''}
       ${row('x', 'x', r2(o.x), 'number', .5)}${row('z', 'z', r2(o.z), 'number', .5)}
       ${row('width', 'w', r2(o.w), 'number', .5)}${row('depth', 'd', r2(o.d), 'number', .5)}
       ${row('height', 'h', r2(o.h), 'number', .5)}
       ${row('rotation °', 'rot', r2(o.rot || 0), 'number', 5)}
       <div class="row"><label>solid</label><input data-k="solid" type="checkbox" ${o.solid !== false ? 'checked' : ''} style="flex:0"></div>
+      <div class="row"><label>color</label><input data-k="color" type="color" value="${colorOf(o)}" style="flex:1;padding:2px;height:26px"><button data-act="color-auto" title="Reset to automatic color">auto</button></div>
+      <div class="swatches">${PALETTE.map(c => `<button data-act="color" data-c="${c}" style="background:${c}" class="${(o.color || '').toLowerCase() === c ? 'on' : ''}" title="${c}"></button>`).join('')}</div>
       <div class="row" style="gap:8px;margin-top:10px"><button data-act="dup" style="flex:1">Duplicate</button><button data-act="del" class="danger" style="flex:1">Delete</button></div>
-      <div class="hintline">kind → height auto-set. Road/water are non-solid. Drag the circle handle or press R to rotate (Alt = free angle, Shift+R = 90°).</div>`;
+      <div class="hintline">kind → height auto-set. Buildings can render a 3D model (scaled to w × h × d). Road/water are non-solid. Drag the circle handle or press R to rotate (Alt = free angle, Shift+R = 90°).</div>`;
   } else if (S.selKind === 'player') {
     h = `<h3>Player spawn</h3>${row('x', 'x', r2(o.x), 'number', .5)}${row('z', 'z', r2(o.z), 'number', .5)}
       <div class="row" style="margin-top:10px"><button data-act="del" class="danger" style="flex:1">Delete</button></div>`;

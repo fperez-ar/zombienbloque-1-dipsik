@@ -27,6 +27,8 @@ fs.watchFile(ITEMS_PATH, { interval: 1000 }, () => {
 
 /* ---------------- maps ---------------- */
 const KIND_DEFAULT_H = { building: 8, road: 0.06, wall: 4, water: 0.05 };
+/* keep in sync with public/buildings.js */
+const BUILDING_MODELS = new Set(['house_a', 'house_b', 'apartment', 'office', 'store']);
 
 function num(v, d = 0) { return Number.isFinite(+v) ? +v : d; }
 function sanitizeBlock(b) {
@@ -39,7 +41,22 @@ function sanitizeBlock(b) {
     h: Math.max(0.02, Math.round(num(b.h, KIND_DEFAULT_H[kind] ?? 6) * 100) / 100),
     rot: ((Math.round(num(b.rot) * 10) / 10) % 360 + 360) % 360,
     kind, c: Math.abs(Math.trunc(num(b.c))) % 8,
-    solid: kind === 'road' || kind === 'water' ? false : b.solid !== false
+    ...(kind === 'building' && BUILDING_MODELS.has(b.model) ? { model: b.model } : {}),
+    solid: kind === 'road' || kind === 'water' ? false : b.solid !== false,
+    ...(Number.isFinite(+b.y) && Math.abs(+b.y) <= 500 ? { y: Math.round(+b.y * 100) / 100 } : {}),
+    ...(/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(b.color || '') ? { color: b.color.toLowerCase() } : {})
+  };
+}
+function sanitizeTerrain(t) {
+  if (!t || !Array.isArray(t.heights)) return undefined;
+  const cols = Math.max(2, Math.min(257, Math.round(num(t.cols, 2))));
+  const rows = Math.max(2, Math.min(257, Math.round(num(t.rows, 2))));
+  const heights = t.heights.slice(0, cols * rows).map(h => Math.max(-1000, Math.min(1000, Math.round(num(h) * 100) / 100)));
+  while (heights.length < cols * rows) heights.push(0);
+  return {
+    cols, rows, size: Math.max(20, Math.min(4000, Math.round(num(t.size, 150)))),
+    rot: ((Math.round(num(t.rot) * 10) / 10) % 360 + 360) % 360,
+    heights
   };
 }
 function pt(p) { return { x: Math.round(num(p.x) * 100) / 100, z: Math.round(num(p.z) * 100) / 100 }; }
@@ -117,7 +134,7 @@ function setActive(id) {
 }
 
 /* ---------------- http ---------------- */
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream' };
 
 function readBody(req, limit = 12 * 1024 * 1024) {
   return new Promise((resolve, reject) => {

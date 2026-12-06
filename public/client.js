@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { BUILDING_MODELS } from './buildings.js';
 
 const $ = id => document.getElementById(id);
 let ws, myId = null, items = null, arena = 30, joined = false, mapName = '', spawnPos = { x: 0, z: 0 };
@@ -28,11 +30,100 @@ addEventListener('resize', () => {
 });
 
 const lambert = c => new THREE.MeshLambertMaterial({ color: c });
+
+// ---------- low-poly models ----------
+const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'medkit', 'ammo_box', 'double_damage', 'nuke'];
+const assets = {};
+const matCache = new Map();
+function gameMat(src) {
+  const glow = src.emissive && src.emissive.getHex() !== 0;
+  const key = src.color.getHex() + (glow ? 'e' + src.emissive.getHex() : '');
+  let m = matCache.get(key);
+  if (!m) {
+    m = glow
+      ? new THREE.MeshLambertMaterial({ color: src.color, emissive: src.emissive, emissiveIntensity: 1.6 })
+      : new THREE.MeshLambertMaterial({ color: src.color });
+    matCache.set(key, m);
+  }
+  return m;
+}
+function prep(root) {
+  root.traverse(o => { if (o.isMesh) o.material = gameMat(o.material); });
+  return root;
+}
+function weaponProp(name, scale = 1) {
+  let m;
+  if (assets[name]) m = assets[name].clone(true);
+  else {
+    const w = items?.weapons?.[name] || items?.pickups?.[name];
+    m = new THREE.Mesh(new THREE.BoxGeometry(.1, .12, .5), lambert(w?.color || '#888'));
+  }
+  m.scale.multiplyScalar(scale);
+  return m;
+}
+function pickupProp(item) {
+  const src = items?.weapons?.[item] ? item : (assets[item] ? item : null);
+  if (!src) return new THREE.Mesh(new THREE.BoxGeometry(.5, .5, .5), new THREE.MeshBasicMaterial({ color: items?.pickups?.[item]?.color || '#fff' }));
+  const m = weaponProp(src);
+  const size = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3());
+  m.scale.multiplyScalar(0.62 / Math.max(size.x, size.y, size.z, .001));
+  if (items.weapons?.[item]) m.rotation.y = Math.PI / 2;
+  return m;
+}
+const assetsReady = Promise.all(ASSETS.map(n => new GLTFLoader().loadAsync(`/models/${n}.glb`)
+  .then(g => { assets[n] = prep(g.scene); })
+  .catch(() => {}))).then(refreshModels);
+const buildingAssets = {};
+Promise.all(BUILDING_MODELS.map(({ id }) => new GLTFLoader().loadAsync(`/models/buildings/${id}.glb`)
+  .then(g => { buildingAssets[id] = prep(g.scene); })
+  .catch(() => {}))).then(() => { if (obstacles.length) buildWorld(obstacles); });
 const worldGroup = new THREE.Group();
 scene.add(worldGroup);
 const OBST_COLORS = ['#8d6e63', '#78909c', '#a1887f', '#607d8b', '#7e8f6a'];
 const KIND_COLORS = { road: '#3c4149', water: '#2b5c7a', wall: '#59616d' };
-const blockColor = b => b.kind === 'building' ? OBST_COLORS[(b.c || 0) % OBST_COLORS.length] : (KIND_COLORS[b.kind] || '#6b7280');
+const blockColor = b => b.color || (b.kind === 'building' ? OBST_COLORS[(b.c || 0) % OBST_COLORS.length] : (KIND_COLORS[b.kind] || '#6b7280'));
+let terrain = null;
+
+function terrainHeight(x, z) {
+  const t = terrain;
+  if (!t || !Array.isArray(t.heights) || t.cols < 2 || t.rows < 2) return 0;
+  const size = t.size || arena * 2;
+  if (t.rot) {
+    const a = t.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const qx = x * c + z * s, qz = -x * s + z * c;
+    x = qx; z = qz;
+  }
+  const u = Math.min(1, Math.max(0, (x + size / 2) / size)) * (t.cols - 1);
+  const v = Math.min(1, Math.max(0, (z + size / 2) / size)) * (t.rows - 1);
+  const i0 = Math.floor(u), j0 = Math.floor(v);
+  const i1 = Math.min(t.cols - 1, i0 + 1), j1 = Math.min(t.rows - 1, j0 + 1);
+  const fu = u - i0, fv = v - j0;
+  const h = (j, i) => Number.isFinite(t.heights[j * t.cols + i]) ? t.heights[j * t.cols + i] : 0;
+  return (h(j0, i0) * (1 - fu) + h(j0, i1) * fu) * (1 - fv) +
+    (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
+}
+
+function terrainGround(arena, tex) {
+  const seg = 64, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= seg; j++) {
+    const z = -arena + (j / seg) * arena * 2;
+    for (let i = 0; i <= seg; i++) {
+      const x = -arena + (i / seg) * arena * 2;
+      pos.push(x, terrainHeight(x, z), z);
+      uv.push(i / seg, j / seg);
+    }
+  }
+  for (let j = 0; j < seg; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + seg + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex }));
+}
 
 function buildWorld(obstacles) {
   worldGroup.clear();
@@ -107,30 +198,33 @@ function onSnap(m) {
     if (!e) {
       const hue = (id * 67) % 360;
       const mesh = makeBlocky({ skin: '#f1c27d', shirt: `hsl(${hue},70%,50%)`, pants: '#33415c' });
-      const gun = new THREE.Mesh(new THREE.BoxGeometry(.12, .15, .6), lambert('#888')); gun.position.set(.2, 1.1, -.55); mesh.add(gun);
-      const lab = label(name); lab.position.y = 2.5; mesh.add(lab);
+      const gun = heldGun(cur || 'pistol'); mesh.add(gun);
+      const lab = label(name); lab.position.y = 2.5; lab.visible = settings.labels; mesh.add(lab);
       mesh.position.set(x, y, z); scene.add(mesh);
-      e = { mesh, gun, phase: 0, lx: x, lz: z, cur: '' }; players.set(id, e);
+      e = { mesh, gun, lab, phase: 0, lx: x, lz: z, cur: cur || 'pistol' }; players.set(id, e);
     }
     e.tx = x; e.ty = y; e.tz = z; e.tyaw = yaw; e.alive = alive;
-    if (e.cur !== cur) { e.cur = cur; const w = items.weapons[cur]; if (w) e.gun.material.color.set(w.color); }
+    if (e.cur !== cur) { e.cur = cur; e.mesh.remove(e.gun); e.gun = heldGun(cur || 'pistol'); e.mesh.add(e.gun); }
   }
   for (const [id, e] of players) if (!seen.has(id)) { scene.remove(e.mesh); players.delete(id); }
 
   const zseen = new Set();
-  for (const [id, type, x, z, r, hp, maxHp] of m.z) {
+  for (const [id, type, x, z, r, hp, maxHp, y] of m.z) {
     zseen.add(id);
     let e = zombies.get(id);
     if (!e) {
       const cfg = items.zombies[type] || items.zombies.normal;
-      const mesh = makeBlocky({ skin: cfg.color, shirt: '#2b4a7a', pants: '#3b3350' });
+      const fly = !!cfg.fly;
+      const mesh = fly
+        ? makeBird({ body: cfg.color || '#4b4f5a', wing: cfg.wing || '#333640', beak: cfg.beak || '#e0a233' })
+        : makeBlocky({ skin: cfg.color, shirt: '#2b4a7a', pants: '#3b3350' });
       mesh.scale.setScalar(cfg.scale);
-      const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xff3b3b, depthTest: false }));
-      bar.center.set(0, .5); bar.position.set(-.5, 2.3, 0); bar.scale.set(1, .1, 1); mesh.add(bar);
-      mesh.position.set(x, 0, z); scene.add(mesh);
-      e = { mesh, bar, phase: Math.random() * 6, lx: x, lz: z, color: cfg.color }; zombies.set(id, e);
+      const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xff3b3b, depthTest: true, depthWrite: false }));
+      bar.center.set(0, .5); bar.position.set(-.5, fly ? 1.0 : 2.3, 0); bar.scale.set(1, .1, 1); mesh.add(bar);
+      mesh.position.set(x, fly && y != null ? y : terrainHeight(x, z), z); scene.add(mesh);
+      e = { mesh, bar, fly, phase: Math.random() * 6, lx: x, lz: z, color: cfg.color }; zombies.set(id, e);
     }
-    e.tx = x; e.tz = z; e.tr = r; e.bar.scale.x = Math.max(0.02, hp / maxHp);
+    e.tx = x; e.tz = z; e.tr = r; e.ty = y; e.bar.scale.x = Math.max(0.02, hp / maxHp);
   }
   for (const [id, e] of zombies) if (!zseen.has(id)) { burst(e.mesh.position, e.color); scene.remove(e.mesh); zombies.delete(id); }
 
@@ -139,11 +233,11 @@ function onSnap(m) {
     kseen.add(id);
     if (!pickups.has(id)) {
       const def = items.pickups[item] || { color: '#fff' };
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(new THREE.BoxGeometry(.5, .5, .5), new THREE.MeshBasicMaterial({ color: def.color })));
+      const g = new THREE.Group(), holder = new THREE.Group();
+      holder.add(pickupProp(item)); g.add(holder);
       const beam = new THREE.Mesh(new THREE.BoxGeometry(.08, 6, .08), new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: .35 }));
       beam.position.y = 3; g.add(beam);
-      g.position.set(x, .8, z); scene.add(g); pickups.set(id, { mesh: g, item });
+      g.position.set(x, .9, z); scene.add(g); pickups.set(id, { mesh: g, holder, item });
     }
   }
   for (const [id, e] of pickups) if (!kseen.has(id)) { scene.remove(e.mesh); pickups.delete(id); }
@@ -188,16 +282,37 @@ function updateScoreboard() {
 }
 
 // ---------- viewmodel ----------
-const gunMesh = new THREE.Mesh(new THREE.BoxGeometry(.1, .12, .5), lambert('#888'));
+const gunMesh = new THREE.Group();
 camera.add(gunMesh);
 let shownWeapon = '', recoil = 0;
 function updateViewmodel() {
   if (shownWeapon === me.cur || !items) return;
   shownWeapon = me.cur;
   const w = items.weapons[me.cur]; if (!w) return;
-  gunMesh.geometry.dispose(); gunMesh.geometry = new THREE.BoxGeometry(.1, .12, w.len);
-  gunMesh.material.color.set(w.color);
-  gunMesh.position.set(.25, -.22, -.3 - w.len / 2);
+  gunMesh.clear();
+  const m = weaponProp(me.cur, .8);
+  const b = new THREE.Box3().setFromObject(m);
+  m.position.x = .26 - (b.min.x + b.max.x) / 2;
+  m.position.y = -.18 - (b.min.y + b.max.y) / 2;
+  m.position.z = -.40 - b.max.z;
+  gunMesh.add(m);
+}
+function heldGun(name) {
+  const g = new THREE.Group();
+  const m = weaponProp(name, .62);
+  const b = new THREE.Box3().setFromObject(m);
+  m.position.x = -.2 - (b.min.x + b.max.x) / 2;
+  m.position.z = .20 - b.max.z;
+  g.position.set(.2, 1.05, -.45);
+  g.add(m);
+  return g;
+}
+function refreshModels() {
+  shownWeapon = '';
+  for (const e of players.values()) {
+    e.mesh.remove(e.gun); e.gun = heldGun(e.cur || 'pistol'); e.mesh.add(e.gun);
+  }
+  for (const e of pickups.values()) { e.holder.clear(); e.holder.add(pickupProp(e.item)); }
 }
 
 // ---------- input ----------
@@ -390,7 +505,7 @@ function frame(now) {
   camera.position.set(pos.x, pos.y + (me.alive ? 1.6 : .4), pos.z);
   camera.rotation.set(pitch + recoil, yaw, me.alive ? 0 : .5);
   updateViewmodel();
-  gunMesh.position.z += (-.3 - (items.weapons[me.cur]?.len ?? .4) / 2 - gunMesh.position.z) * .3 + recoil * 0.5;
+  gunMesh.position.z += (0 - gunMesh.position.z) * .3 + recoil * 0.5;
 
   const k = 1 - Math.exp(-15 * dt);
   for (const e of players.values()) {
