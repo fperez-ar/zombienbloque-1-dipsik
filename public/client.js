@@ -459,7 +459,10 @@ addEventListener('keydown', e => {
     return;
   }
   const action = actionFor(e.code);
-  if (!joined) return;
+  if (!joined) {
+    if (e.code === 'Escape' && $('settings').classList.contains('show')) { rebinding = null; renderKeymap(); $('settings').classList.remove('show'); }
+    return;
+  }
   if (paused) {
     if (action === 'pause' && !e.repeat) { e.preventDefault(); togglePause(); }
     else if (e.code === 'Escape') {
@@ -761,6 +764,7 @@ $('p-resume').onclick = closePause;
 $('p-editor').onclick = () => window.open('/editor', '_blank');
 $('p-restart').onclick = () => $('confirm').classList.add('show');
 $('p-settings').onclick = openSettings;
+$('menu-settings').onclick = openSettings;
 $('p-exit').onclick = exitGame;
 $('c-no').onclick = () => $('confirm').classList.remove('show');
 $('c-yes').onclick = () => {

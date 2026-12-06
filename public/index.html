@@ -10,6 +10,7 @@
   #menu { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; background: rgba(10,14,22,.92); z-index: 10; text-align: center; }
   #menu input, #menu button { font-size: 18px; padding: 10px 16px; border-radius: 6px; border: 0; }
   #menu button { background: #3ddc84; font-weight: 700; cursor: pointer; }
+  #menu button.secondary { background: #222c3a; color: #fff; border: 1px solid #3a4757; font-weight: 600; }
   #menu small { opacity: .7; max-width: 520px; line-height: 1.5; }
   #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --col: rgba(255,255,255,.8); transition: transform .08s; }
@@ -67,6 +68,7 @@
   <h1>BLOCK ZOMBIES</h1>
   <input id="name" maxlength="16" placeholder="Your name">
   <button id="play">PLAY</button>
+  <button id="menu-settings" class="secondary">SETTINGS</button>
   <small>WASD move, mouse aim, click fire, Space jump, Shift sprint, 1-5 / Q / E / wheel switch weapon, Tab scoreboard, P pause menu.<br>
   Gamepad: left stick move, right stick aim, RT fire, A jump, LB/RB switch weapon, L3 sprint. Press Start to join.</small>
   <small><a href="/editor" style="color:#7fd0ff">Map editor</a> — import a real city square from OpenStreetMap, edit blocks, spawns, items &amp; drops.</small>
