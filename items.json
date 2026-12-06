@@ -182,9 +182,13 @@
       "dropMult": 0.8,
       "fly": true,
       "hp": 0.35,
+      "maxWeight": 0.28,
+      "minWave": 2,
       "scale": 0.9,
       "score": 110,
       "speed": 1.9,
+      "weight": 0.08,
+      "weightPerWave": 0.03,
       "wing": "#333640"
     },
     "fast": {
@@ -192,9 +196,42 @@
       "damage": 6,
       "dropMult": 1.1,
       "hp": 0.6,
+      "maxWeight": 0.35,
+      "minWave": 2,
       "scale": 0.85,
       "score": 90,
-      "speed": 1.7
+      "speed": 1.7,
+      "weight": 0.06,
+      "weightPerWave": 0.06
+    },
+    "horse": {
+      "behavior": "charge",
+      "chargeDelay": 0.7,
+      "chargeDuration": 3.5,
+      "chargeRange": 30,
+      "chargeSpeed": 4.5,
+      "color": "#5b4636",
+      "cooldown": 1.6,
+      "damage": 30,
+      "dropMult": 3,
+      "fleeDistance": 14,
+      "fleeJitter": 7,
+      "fleeSpeed": 1,
+      "headHeight": 0.55,
+      "hitDepth": 0.85,
+      "hitHeight": 2.7,
+      "hitRange": 1.6,
+      "hitWidth": 0.36,
+      "hp": 7.5,
+      "mane": "#241d16",
+      "maxWeight": 0.12,
+      "minWave": 4,
+      "model": "horse",
+      "scale": 1.5,
+      "score": 600,
+      "speed": 1,
+      "weight": 0.08,
+      "weightPerWave": 0.02
     },
     "normal": {
       "color": "#7aa35c",
@@ -210,9 +247,13 @@
       "damage": 22,
       "dropMult": 2.2,
       "hp": 4.5,
+      "maxWeight": 0.2,
+      "minWave": 3,
       "scale": 1.45,
       "score": 250,
-      "speed": 0.6
+      "speed": 0.6,
+      "weight": 0.04,
+      "weightPerWave": 0.04
     }
   }
 }

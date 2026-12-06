@@ -791,7 +791,7 @@ async function openItems() {
       let inp;
       if (typeof obj[k] === 'boolean') { inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = obj[k]; }
       else if (typeof obj[k] === 'number') { inp = document.createElement('input'); inp.type = 'number'; inp.step = 'any'; inp.value = obj[k]; }
-      else if (k === 'color') { inp = document.createElement('input'); inp.type = 'color'; inp.value = obj[k]; }
+      else if (k === 'color' || /colou?r$/i.test(k) || k === 'mane' || k === 'wing' || k === 'beak') { inp = document.createElement('input'); inp.type = 'color'; inp.value = obj[k]; }
       else { inp = document.createElement('input'); inp.value = obj[k]; }
       inp.oninput = () => {
         if (inp.type === 'checkbox') obj[k] = inp.checked;
@@ -844,7 +844,7 @@ async function openItems() {
     }, k => delete IT.weapons[k]));
     root.appendChild(sec('Zombies', IT.zombies, () => {
       let n = 1; while (IT.zombies['new_zombie' + n]) n++;
-      IT.zombies['new_zombie' + n] = { hp: 1, speed: 1, damage: 8, scale: 1, score: 60, dropMult: 1, color: '#7aa35c' };
+      IT.zombies['new_zombie' + n] = { hp: 1, speed: 1, damage: 8, scale: 1, score: 60, dropMult: 1, color: '#7aa35c', minWave: 1, weight: 0.05, weightPerWave: 0.02, maxWeight: 0.2 };
     }, k => delete IT.zombies[k]));
   }
   render();

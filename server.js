@@ -370,13 +370,73 @@ function resetGame() {
   for (const p of players.values()) { resetPlayer(p, true); send(p, { t: 'restart', spawn: p.pos }); }
   toast('New game');
 }
+// Weighted spawn table. Each zombie type spawns with weight + weightPerWave * (wave - minWave),
+// clamped to [0, maxWeight]. "normal" takes whatever chance is left over.
 function pickType() {
-  const n = game.n, r = Math.random();
-  const tank = n >= 3 ? Math.min(0.04 * (n - 2), 0.2) : 0;
-  const fast = n >= 2 ? Math.min(0.06 * (n - 1), 0.35) : 0;
-  const bird = n >= 2 ? Math.min(0.08 + 0.03 * (n - 2), 0.28) : 0;
-  return r < tank ? 'tank' : r < tank + fast ? 'fast' : r < tank + fast + bird ? 'bird' : 'normal';
+  const n = game.n, list = [];
+  let total = 0;
+  for (const [k, c] of Object.entries(items.zombies)) {
+    if (k === 'normal' || n < num(c.minWave, 0)) continue;
+    const w = Math.min(num(c.maxWeight, 1), Math.max(0, num(c.weight, 0) + num(c.weightPerWave, 0) * (n - num(c.minWave, 0))));
+    if (w > 0) { list.push([k, w]); total += w; }
+  }
+  const rest = Math.max(0, 1 - total);
+  if (rest > 0) list.push(['normal', rest]);
+  if (!list.length) return 'normal';
+  let r = Math.random() * (total + rest);
+  for (const [k, w] of list) { r -= w; if (r <= 0) return k; }
+  return list[list.length - 1][0];
 }
+// Charger enemies (behavior: "charge"): run away from the target for a random distance
+// at normal speed, rear up, then charge at high speed. Beyond chargeRange they close the
+// gap at normal speed instead of fleeing. Returns the pre-move target vector.
+function chargerStep(z, cfg, ts, spd) {
+  const fleeMul = num(cfg.fleeSpeed, 1), chargeMul = num(cfg.chargeSpeed, 4.5);
+  const range = num(cfg.chargeRange, 30), windup = num(cfg.chargeDelay, 0.7);
+  const dur = num(cfg.chargeDuration, 2), cool = num(cfg.cooldown, 1.6);
+  const flee = num(cfg.fleeDistance, 14), jitter = num(cfg.fleeJitter, 7);
+  const reach = num(cfg.hitRange, 1.6);
+  const dx = ts.pos[0] - z.x, dz = ts.pos[2] - z.z;
+  const dist = Math.hypot(dx, dz) || 1e-3;
+  const step = spd * DT;
+  const move = (sign, mul) => {
+    z.x += sign * dx / dist * step * mul;
+    z.z += sign * dz / dist * step * mul;
+  };
+  let hit = false;
+  const startFlee = () => {
+    z.mode = 'flee'; z.run = flee + Math.random() * jitter;
+    z.fx = z.x; z.fz = z.z; z.timer = z.run / Math.max(0.2, spd * fleeMul) + 1;
+  };
+  if (!z.mode) { z.mode = 'approach'; z.timer = 0; z.run = 0; }
+  z.timer -= DT;
+  switch (z.mode) {
+    case 'charge': {
+      move(1, chargeMul);
+      const nd = Math.hypot(ts.pos[0] - z.x, ts.pos[2] - z.z);
+      if (nd < reach || z.timer <= 0) {
+        hit = nd < reach;
+        z.mode = 'pause'; z.timer = cool;
+      }
+      break;
+    }
+    case 'windup':
+      if (z.timer <= 0) { z.mode = 'charge'; z.timer = dur; }
+      break;
+    case 'pause':
+      if (z.timer <= 0) startFlee();
+      break;
+    case 'flee': {
+      move(-1, fleeMul);
+      if (Math.hypot(z.x - z.fx, z.z - z.fz) >= z.run || z.timer <= 0) { z.mode = 'windup'; z.timer = windup; }
+      break;
+    }
+    default:
+      if (dist > range) move(1, fleeMul); else startFlee();
+  }
+  return { dx, dz, dist, hit };
+}
+
 function flyAlt(cfg) {
   const a = num(cfg.altMin, 7), b = Math.max(a, num(cfg.altMax, 12));
   return a + Math.random() * (b - a);
@@ -489,10 +549,11 @@ function shoot(p, m) {
         if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
         continue;
       }
-      const hw = 0.35 * s, hh = 0.25 * s;
-      const th = rayBox(o, d, [z.x - hh, zy + 1.4 * s, z.z - hh], [z.x + hh, zy + 1.9 * s, z.z + hh]);
+      const hw = num(cfg.hitWidth, 0.35) * s, hd = num(cfg.hitDepth, 0.35) * s;
+      const top = num(cfg.hitHeight, 1.9) * s, headH = num(cfg.headHeight, 0.5) * s;
+      const th = rayBox(o, d, [z.x - hw * .72, zy + top - headH, z.z - hd * .72], [z.x + hw * .72, zy + top, z.z + hd * .72]);
       if (th >= 0 && th < best) { best = th; hit = z; head = true; }
-      const tb = rayBox(o, d, [z.x - hw, zy, z.z - hw], [z.x + hw, zy + 1.4 * s, z.z + hw]);
+      const tb = rayBox(o, d, [z.x - hw, zy, z.z - hd], [z.x + hw, zy + top - headH, z.z + hd]);
       if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
     }
     ends.push([r2(o[0] + d[0] * best), r2(o[1] + d[1] * best), r2(o[2] + d[2] * best)]);
@@ -555,6 +616,12 @@ function tick() {
     if (!target) continue;
     const dx = target.pos[0] - z.x, dz = target.pos[2] - z.z;
     const reach = 0.6 + 0.5 * cfg.scale;
+    const spd = 2.4 + Math.min(game.n, 12) * 0.12;
+    if (cfg.behavior === 'charge') {
+      const r = chargerStep(z, cfg, target, spd * cfg.speed);
+      if (r.hit) hurt(target, cfg.damage);
+      bd = r.dist;
+    }
     if (cfg.fly) {
       const g = heightAt(map.terrain, z.x, z.z);
       const speed = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed;
@@ -587,7 +654,7 @@ function tick() {
       z.r = Math.atan2(-dx, -dz);
       continue;
     }
-    if (bd > reach * 0.8) {
+    if (cfg.behavior !== 'charge' && bd > reach * 0.8) {
       const sp = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * DT;
       z.x += dx / bd * sp; z.z += dz / bd * sp;
     }
@@ -600,7 +667,7 @@ function tick() {
     z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
     z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
     z.r = Math.atan2(-dx, -dz);
-    if (bd < reach && now - z.last > 1000) { z.last = now; hurt(target, cfg.damage); }
+    if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000) { z.last = now; hurt(target, cfg.damage); }
   }
 
   for (const k of [...pickups.values()]) {
@@ -620,7 +687,8 @@ function tick() {
     p: [...players.values()].map(p => [p.id, p.name, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), r2(p.pitch), p.alive ? 1 : 0, p.cur, p.score, p.kills]),
     z: [...zombies.values()].map(z => {
       const a = [z.id, z.type, r2(z.x), r2(z.z), r2(z.r), Math.round(z.hp), Math.round(z.maxHp)];
-      if (z.y !== undefined) a.push(r2(z.y));
+      a.push(z.y !== undefined ? r2(z.y) : null);
+      a.push(z.mode || '');
       return a;
     }),
     k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)])

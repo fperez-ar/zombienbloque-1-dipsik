@@ -204,6 +204,36 @@ function makeBird({ body, wing, beak }) {
   });
   return g;
 }
+function makeHorse({ body, mane }) {
+  const g = new THREE.Group();
+  const rig = new THREE.Group();
+  g.add(rig);
+  const part = (w, h, d, color, x, y, z, rx = 0) => {
+    const geo = new THREE.BoxGeometry(w, h, d); geo.translate(0, -h / 2, 0);
+    const m = new THREE.Mesh(geo, lambert(color));
+    m.position.set(x, y, z); m.rotation.x = rx; rig.add(m); return m;
+  };
+  g.legBL = part(.2, .95, .2, body, -.23, .95, .5);
+  g.legBR = part(.2, .95, .2, body, .23, .95, .5);
+  g.legL = part(.2, .95, .2, body, -.23, .95, -.55);
+  g.legR = part(.2, .95, .2, body, .23, .95, -.55);
+  part(.62, .66, 1.5, body, 0, 1.6, 0);
+  part(.14, .42, .42, mane, 0, 1.6, -.72);
+  part(.36, .9, .36, body, 0, 2.5, -1.05, -.6);
+  part(.14, .8, .14, mane, 0, 2.58, -.9, -.6);
+  part(.34, .42, .72, body, 0, 2.6, -1.35);
+  part(.26, .26, .3, mane, 0, 2.36, -1.75);
+  part(.08, .22, .08, mane, -.11, 2.78, -1.15);
+  part(.08, .22, .08, mane, .11, 2.78, -1.15);
+  part(.16, .75, .16, mane, 0, 1.85, .82, -.5);
+  const eyeGeo = new THREE.BoxGeometry(.07, .07, .05);
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(eyeGeo, new THREE.MeshBasicMaterial({ color: 0xff2a1a }));
+    eye.position.set(sx * .17, 2.52, -1.56); rig.add(eye);
+  }
+  g.rig = rig;
+  return g;
+}
 function label(text) {
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
   const g = cv.getContext('2d'); g.font = 'bold 36px sans-serif'; g.textAlign = 'center';
@@ -230,6 +260,25 @@ function animateBird(e, dt, vy) {
   e.mesh.wings[1].rotation.z = flap;
 }
 
+function animateHorse(e, dt) {
+  const moved = Math.hypot(e.mesh.position.x - e.lx, e.mesh.position.z - e.lz);
+  e.lx = e.mesh.position.x; e.lz = e.mesh.position.z;
+  const charging = e.mode === 'charge', rearing = e.mode === 'windup';
+  const gallop = charging ? 1 : moved > .002 ? .45 : 0;
+  if (moved > .002) e.phase += dt * (5 + gallop * 15);
+  else if (rearing) e.phase += dt * 5;
+  const amp = rearing ? 0 : moved > .002 ? .3 + .6 * gallop : 0;
+  const s = Math.sin(e.phase);
+  e.mesh.legL.rotation.x = s * amp;
+  e.mesh.legBR.rotation.x = s * amp * .85;
+  e.mesh.legR.rotation.x = -s * amp;
+  e.mesh.legBL.rotation.x = -s * amp * .85;
+  const pitch = rearing ? .55 + s * .06 : charging ? -.08 : 0;
+  e.tilt = (e.tilt || 0) + (pitch - (e.tilt || 0)) * Math.min(1, dt * 8);
+  e.mesh.rig.rotation.x = e.tilt;
+  e.bar.position.y = e.barY + (rearing ? .35 : 0);
+}
+
 // ---------- snapshot handling ----------
 function onSnap(m) {
   Object.assign(wave, m.w);
@@ -253,21 +302,25 @@ function onSnap(m) {
   for (const [id, e] of players) if (!seen.has(id)) { scene.remove(e.mesh); players.delete(id); }
 
   const zseen = new Set();
-  for (const [id, type, x, z, r, hp, maxHp, y] of m.z) {
+  for (const [id, type, x, z, r, hp, maxHp, y, mode] of m.z) {
     zseen.add(id);
     let e = zombies.get(id);
     if (!e) {
       const cfg = items.zombies[type] || items.zombies.normal;
-      const fly = !!cfg.fly;
-      const mesh = fly
-        ? makeBird({ body: cfg.color || '#4b4f5a', wing: cfg.wing || '#333640', beak: cfg.beak || '#e0a233' })
-        : makeBlocky({ skin: cfg.color, shirt: '#2b4a7a', pants: '#3b3350' });
+      const fly = !!cfg.fly, horse = cfg.model === 'horse';
+      const mesh = horse
+        ? makeHorse({ body: cfg.color || '#5b4636', mane: cfg.mane || '#241d16' })
+        : fly
+          ? makeBird({ body: cfg.color || '#4b4f5a', wing: cfg.wing || '#333640', beak: cfg.beak || '#e0a233' })
+          : makeBlocky({ skin: cfg.color, shirt: '#2b4a7a', pants: '#3b3350' });
       mesh.scale.setScalar(cfg.scale);
+      const barY = horse ? 2.95 : fly ? 1.0 : 2.3;
       const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xff3b3b, depthTest: true, depthWrite: false }));
-      bar.center.set(0, .5); bar.position.set(-.5, fly ? 1.0 : 2.3, 0); bar.scale.set(1, .1, 1); mesh.add(bar);
-      mesh.position.set(x, fly && y != null ? y : terrainHeight(x, z), z); scene.add(mesh);
-      e = { mesh, bar, fly, phase: Math.random() * 6, lx: x, lz: z, color: cfg.color }; zombies.set(id, e);
+      bar.center.set(0, .5); bar.position.set(-.5, barY, 0); bar.scale.set(1, .1, 1); mesh.add(bar);
+      mesh.position.set(x, fly && Number.isFinite(y) ? y : terrainHeight(x, z), z); scene.add(mesh);
+      e = { mesh, bar, barY, fly, horse, mode, phase: Math.random() * 6, lx: x, lz: z, color: cfg.color }; zombies.set(id, e);
     }
+    e.mode = mode;
     e.tx = x; e.tz = z; e.tr = r; e.ty = y; e.bar.scale.x = Math.max(0.02, hp / maxHp);
   }
   for (const [id, e] of zombies) if (!zseen.has(id)) { burst(e.mesh.position, e.color); scene.remove(e.mesh); zombies.delete(id); }
@@ -574,10 +627,11 @@ function frame(now) {
     e.mesh.position.x += (e.tx - e.mesh.position.x) * k;
     e.mesh.position.z += (e.tz - e.mesh.position.z) * k;
     const y0 = e.mesh.position.y;
-    const targetY = e.fly && e.ty != null ? e.ty : terrainHeight(e.tx, e.tz);
+    const targetY = e.fly && Number.isFinite(e.ty) ? e.ty : terrainHeight(e.tx, e.tz);
     e.mesh.position.y += (targetY - y0) * k;
     e.mesh.rotation.y += wrapAngle(e.tr - e.mesh.rotation.y) * k;
     if (e.fly) animateBird(e, dt, (e.mesh.position.y - y0) / Math.max(dt, 1e-3));
+    else if (e.horse) animateHorse(e, dt);
     else animateWalk(e, dt);
   }
   const t = now / 1000;

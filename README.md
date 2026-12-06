@@ -103,7 +103,7 @@ the **From file** input with an Overpass/Overpass Turbo JSON export.
 ## Enemies
 
 All enemies are blocky box characters built in `public/client.js`
-(`makeBlocky`, `makeBird`) and simulated by `server.js`.
+(`makeBlocky`, `makeBird`, `makeHorse`) and simulated by `server.js`.
 
 - **Zombies** — walkers that follow the nearest live player, collide with
   blocks and hit at melee range.
@@ -112,6 +112,17 @@ All enemies are blocky box characters built in `public/client.js`
   back to cruise altitude for a random `climbMin`–`climbMax` seconds before the
   next dive. Birds ignore blocks, so shoot them in the air. They have a small
   hitbox around the body.
+- **Horses** — chargers, from wave 4. A horse keeps its distance, runs away from
+  the nearest player for a random `fleeDistance` + 0–`fleeJitter` meters, rears
+  up for `chargeDelay` seconds, then charges in a straight line at
+  `chargeSpeed` × `speed`. The charge ends at `hitRange` and deals `damage`
+  once, or when `chargeDuration` runs out. After a `cooldown` pause the cycle
+  repeats. Horses are large, have `hp: 7.5` and a hitbox that covers the whole
+  body (`hitWidth`, `hitDepth`, `hitHeight`, `headHeight`).
+
+Spawn chance: each type has `minWave`, `weight`, `weightPerWave` and
+`maxWeight`. The chance is `weight + weightPerWave` × (wave − `minWave`),
+clamped to `maxWeight`. `normal` takes the chance that is left over.
 
 Enemy stats live in `items.json` → `zombies`. A bird type is any entry with
 `"fly": true` plus these fields:
@@ -123,8 +134,23 @@ Enemy stats live in `items.json` → `zombies`. A bird type is any entry with
 | `climbMin`, `climbMax` | seconds spent climbing between dives |
 | `wing`, `beak` | bird colors |
 
-The server sends the altitude of flyers in the snapshot; the client animates the
-wing flap and the pitch of the dive.
+A horse type is any entry with `"behavior": "charge"` plus these fields:
+
+| field | meaning |
+| --- | --- |
+| `model` | `horse` selects the horse model |
+| `fleeDistance`, `fleeJitter` | flee distance and random extra meters |
+| `fleeSpeed` | multiplier for the flee speed |
+| `chargeRange` | above this distance the horse walks closer instead of fleeing |
+| `chargeSpeed`, `chargeDuration` | charge speed multiplier and charge time, seconds |
+| `chargeDelay` | seconds spent rearing up before the charge |
+| `cooldown` | pause after a charge, seconds |
+| `hitRange` | distance at which the charge lands its hit |
+| `mane` | mane and tail color |
+| `hitWidth`, `hitDepth`, `hitHeight`, `headHeight` | hitbox size, meters before `scale` |
+
+The server sends the altitude and behavior mode of enemies in the snapshot; the
+client animates the wing flap, the horse gallop and the rear-up.
 
 ## Items and drops
 
