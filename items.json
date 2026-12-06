@@ -49,11 +49,43 @@
       "label": "Ammo",
       "type": "ammo"
     },
+    "bullet_time": {
+      "color": "#7fe7ff",
+      "duration": 10,
+      "effect": "bullet_time",
+      "label": "Bullet time",
+      "slow": 0.35,
+      "type": "powerup"
+    },
     "double_damage": {
       "color": "#ff6bff",
       "duration": 15,
+      "effect": "double_damage",
       "label": "Double damage",
       "mult": 2,
+      "type": "powerup"
+    },
+    "invulnerability": {
+      "color": "#7dff9e",
+      "duration": 12,
+      "effect": "invulnerability",
+      "label": "Invulnerability",
+      "type": "powerup"
+    },
+    "moon_gravity": {
+      "color": "#c8b6ff",
+      "duration": 18,
+      "effect": "moon_gravity",
+      "gravity": 8,
+      "label": "Moon gravity",
+      "type": "powerup"
+    },
+    "wave_modifier": {
+      "color": "#ffad5c",
+      "effect": "next_wave",
+      "label": "Increased enemies next wave",
+      "mult": 2,
+      "target": "tank",
       "type": "powerup"
     },
     "medkit": {

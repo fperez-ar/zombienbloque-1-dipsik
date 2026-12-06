@@ -4,9 +4,15 @@ import { BUILDING_MODELS } from './buildings.js';
 
 const $ = id => document.getElementById(id);
 let ws, myId = null, items = null, arena = 30, joined = false, mapName = '', spawnPos = { x: 0, z: 0 };
-const me = { hp: 100, alive: true, weapons: ['pistol'], ammo: {}, cur: 'pistol', dmg: 0 };
+const me = { hp: 100, alive: true, weapons: ['pistol'], ammo: {}, cur: 'pistol' };
 const wave = { n: 0, state: 'intermission', timer: 0, left: 0 };
-const players = new Map(), zombies = new Map(), pickups = new Map();
+const gfx = { d: 0, i: 0, b: 0, m: 0, nw: null, wm: null };
+const waveModText = m => {
+  if (!m) return '';
+  const t = typeof m === 'string' ? m : m.target;
+  return `increased ${t === 'bird' ? 'birds' : t === 'normal' ? 'normal zombies' : `${t} zombies`}`;
+};
+const players = new Map(), zombies = new Map(), pickups = new Map(), rockets = new Map();
 let roster = [];
 
 // ---------- three.js setup ----------
@@ -282,6 +288,7 @@ function animateHorse(e, dt) {
 // ---------- snapshot handling ----------
 function onSnap(m) {
   Object.assign(wave, m.w);
+  if (m.g) Object.assign(gfx, m.g);
   const seen = new Set();
   roster = [];
   for (const [id, name, x, y, z, yaw, pitch, alive, cur, score, kills] of m.p) {
@@ -658,7 +665,14 @@ function updateHud() {
   $('hp').style.width = Math.max(0, me.hp) + '%';
   const w = items.weapons[me.cur];
   $('weapon').textContent = w ? `${w.name}  ${w.infinite ? '∞' : (me.ammo[me.cur] || 0)}` : '';
-  $('buff').textContent = me.dmg > 0 ? `Double damage ${me.dmg}s` : '';
+  const buffs = [];
+  if (gfx.d > 0) buffs.push(`Double damage ${gfx.d}s`);
+  if (gfx.i > 0) buffs.push(`Invulnerable ${gfx.i}s`);
+  if (gfx.b > 0) buffs.push(`Bullet time ${gfx.b}s`);
+  if (gfx.m > 0) buffs.push(`Moon gravity ${gfx.m}s`);
+  if (gfx.wm) buffs.push(`This wave: ${waveModText(gfx.wm)}`);
+  else if (gfx.nw) buffs.push(`Next wave: ${waveModText(gfx.nw)}`);
+  $('buff').textContent = buffs.join('  ');
   $('down').style.display = me.alive ? 'none' : 'block';
   $('mapname').textContent = mapName;
   $('wave').textContent = wave.state === 'intermission' ? `Wave ${wave.n + 1} in ${wave.timer}s`

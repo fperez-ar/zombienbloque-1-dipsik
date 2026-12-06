@@ -40,6 +40,15 @@ const KIND_DEFAULT_H = { building: 8, road: 0.06, wall: 4, water: 0.05 };
 const BUILDING_MODELS = new Set(['house_a', 'house_b', 'apartment', 'office', 'store']);
 
 function num(v, d = 0) { return Number.isFinite(+v) ? +v : d; }
+const waveModText = m => {
+  if (!m) return '';
+  const t = typeof m === 'string' ? m : m.target;
+  return `increased ${t === 'bird' ? 'birds' : t === 'normal' ? 'normal zombies' : `${t} zombies`}`;
+};
+function zombieLabel(z) {
+  const cfg = items.zombies[z.type] || {};
+  return `${cfg.name || z.type} zombie #${z.id}`;
+}
 function sanitizeBlock(b) {
   const kind = typeof b.kind === 'string' ? b.kind : 'building';
   return {
@@ -317,8 +326,13 @@ function rayBox(o, d, min, max) {
 }
 
 let nextId = 1, spawnCursor = 0;
-const players = new Map(), zombies = new Map(), pickups = new Map();
+const players = new Map(), zombies = new Map(), pickups = new Map(), rockets = [];
 const game = { n: 0, state: 'intermission', timer: 5, toSpawn: 0, spawnCd: 0 };
+// Global powerup effects. All players share these timers; until values are epoch ms.
+const gfx = { dmgUntil: 0, dmgMult: 2, invUntil: 0, slowUntil: 0, slowMul: 0.35, moonUntil: 0, moonGravity: 8, waveMod: null, nextWaveMod: null };
+function clearEffects() {
+  Object.assign(gfx, { dmgUntil: 0, dmgMult: 2, invUntil: 0, slowUntil: 0, slowMul: 0.35, moonUntil: 0, moonGravity: 8, waveMod: null, nextWaveMod: null });
+}
 let respawnQueue = [];
 
 const r2 = v => Math.round(v * 100) / 100;
@@ -338,11 +352,11 @@ function resetPlayer(p, full) {
   p.pos = [s.x, heightAt(map.terrain, s.x, s.z), s.z];
   if (full) {
     p.weapons = { pistol: true }; p.ammo = {}; p.cur = 'pistol';
-    p.score = 0; p.kills = 0; p.dmgUntil = 0;
+    p.score = 0; p.kills = 0;
   }
 }
 function newPlayer(ws, name) {
-  const p = { id: nextId++, ws, name: String(name || 'Player').slice(0, 16) || 'Player', yaw: 0, pitch: 0, lastShot: 0, dmgMult: 1 };
+  const p = { id: nextId++, ws, name: String(name || 'Player').slice(0, 16) || 'Player', yaw: 0, pitch: 0, lastShot: 0 };
   resetPlayer(p, true);
   return p;
 }
@@ -358,34 +372,41 @@ function addMapItem(s) {
 
 function startWave() {
   game.n++; game.state = 'active';
+  gfx.waveMod = gfx.nextWaveMod; gfx.nextWaveMod = null;
   const w = map.waves || {};
   game.toSpawn = (w.base ?? 6) + (w.perWave ?? 4) * game.n; game.spawnCd = 0;
-  toast(`Wave ${game.n} - ${game.toSpawn} zombies`);
+  toast(`Wave ${game.n} - ${game.toSpawn} zombies${gfx.waveMod ? ` - ${waveModText(gfx.waveMod)}` : ''}`);
 }
 function endWave() {
-  game.state = 'intermission'; game.timer = 8;
+  game.state = 'intermission'; game.timer = 8; gfx.waveMod = null;
   for (const p of players.values()) {
     if (!p.alive) resetPlayer(p, false); else p.hp = Math.min(100, p.hp + 20);
   }
   toast(`Wave ${game.n} cleared. Downed players are back up.`);
 }
 function resetGame() {
-  game.n = 0; game.state = 'intermission'; game.timer = 5;
-  zombies.clear(); spawnMapItems();
+  game.n = 0; game.state = 'intermission'; game.timer = 5; clearEffects();
+  zombies.clear(); rockets.length = 0; spawnMapItems();
   for (const p of players.values()) { resetPlayer(p, true); send(p, { t: 'restart', spawn: p.pos }); }
   toast('New game');
 }
 // Weighted spawn table. Each zombie type spawns with weight + weightPerWave * (wave - minWave),
 // clamped to [0, maxWeight]. "normal" takes whatever chance is left over.
+// A next-wave modifier multiplies the target type's weight by `mult`.
 function pickType() {
+  const mod = gfx.waveMod;
+  const target = mod && (typeof mod === 'string' ? mod : mod.target);
+  const mult = mod && typeof mod === 'object' ? num(mod.mult, 2) : 1;
   const n = game.n, list = [];
   let total = 0;
   for (const [k, c] of Object.entries(items.zombies)) {
-    if (k === 'normal' || n < num(c.minWave, 0)) continue;
-    const w = Math.min(num(c.maxWeight, 1), Math.max(0, num(c.weight, 0) + num(c.weightPerWave, 0) * (n - num(c.minWave, 0))));
+    if (k === 'normal' || (n < num(c.minWave, 0) && k !== target)) continue;
+    let w = Math.min(num(c.maxWeight, 1), Math.max(0, num(c.weight, 0) + num(c.weightPerWave, 0) * (n - num(c.minWave, 0))));
+    if (k === target) w *= mult;
     if (w > 0) { list.push([k, w]); total += w; }
   }
-  const rest = Math.max(0, 1 - total);
+  let rest = Math.max(0, 1 - total);
+  if (target === 'normal') rest *= mult;
   if (rest > 0) list.push(['normal', rest]);
   if (!list.length) return 'normal';
   let r = Math.random() * (total + rest);
@@ -481,6 +502,22 @@ function rollDrop(z) {
   const id = nextId++;
   pickups.set(id, { id, item: pick.item, x: z.x, z: z.z, expires: Date.now() + (d.lifetime || 30) * 1000 });
 }
+function applyPowerup(def, key) {
+  const now = Date.now(), until = now + num(def.duration, 15) * 1000;
+  switch (def.effect) {
+    case 'invulnerability': gfx.invUntil = Math.max(gfx.invUntil, until); break;
+    case 'bullet_time': gfx.slowUntil = Math.max(gfx.slowUntil, until); gfx.slowMul = num(def.slow, 0.35); break;
+    case 'moon_gravity': gfx.moonUntil = Math.max(gfx.moonUntil, until); gfx.moonGravity = num(def.gravity, 8); break;
+    case 'next_wave': {
+      const target = items.zombies[def.target] ? def.target : 'normal';
+      gfx.nextWaveMod = { target, mult: Math.max(1, num(def.mult, 2)) };
+      toast(`Next wave: ${waveModText(gfx.nextWaveMod)}`);
+      return;
+    }
+    default: gfx.dmgUntil = Math.max(gfx.dmgUntil, until); gfx.dmgMult = num(def.mult, 2);
+  }
+  toast(def.label || key);
+}
 function applyPickup(p, key) {
   const def = items.pickups[key];
   if (!def) return true;
@@ -506,7 +543,7 @@ function applyPickup(p, key) {
       p.cur = def.weapon; break;
     }
     case 'powerup':
-      p.dmgMult = def.mult || 2; p.dmgUntil = Date.now() + (def.duration || 15) * 1000; break;
+      applyPowerup(def, key); return true;
     case 'nuke':
       for (const z of [...zombies.values()]) killZombie(z, p, true); break;
   }
@@ -589,6 +626,7 @@ function hurt(p, dmg) {
 function tick() {
   if (!players.size) return;
   const now = Date.now();
+  const bt = now < gfx.slowUntil ? gfx.slowMul : 1;
   const live = [...players.values()].filter(p => p.alive);
 
   if (game.state === 'intermission') {
@@ -621,15 +659,15 @@ function tick() {
     if (!target) continue;
     const dx = target.pos[0] - z.x, dz = target.pos[2] - z.z;
     const reach = 0.6 + 0.5 * cfg.scale;
-    const spd = 2.4 + Math.min(game.n, 12) * 0.12;
+    const spd = (2.4 + Math.min(game.n, 12) * 0.12) * bt;
     if (cfg.behavior === 'charge') {
       const r = chargerStep(z, cfg, target, spd * cfg.speed);
-      if (r.hit) hurt(target, cfg.damage);
+      if (r.hit) hurt(target, cfg.damage, zombieLabel(z));
       bd = r.dist;
     }
     if (cfg.fly) {
       const g = heightAt(map.terrain, z.x, z.z);
-      const speed = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed;
+      const speed = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * bt;
       const attackY = Math.max(g + 0.9, target.pos[1] + num(cfg.diveAlt, 1.4));
       if (z.mode === 'dive') {
         if (bd > reach * 0.6) {
@@ -637,8 +675,8 @@ function tick() {
           z.x += dx / bd * sp; z.z += dz / bd * sp;
         }
         z.y += (attackY - z.y) * Math.min(1, 3.5 * DT);
-        if (bd < reach && Math.abs(z.y - attackY) < 1.4 && now - z.last > 1100) {
-          z.last = now; hurt(target, cfg.damage);
+        if (bd < reach && Math.abs(z.y - attackY) < 1.4 && now - z.last > 1100 / bt) {
+          z.last = now; hurt(target, cfg.damage, zombieLabel(z));
           z.mode = 'climb';
           const lo = num(cfg.climbMin, 2), hi = Math.max(lo, num(cfg.climbMax, 6));
           z.timer = lo + Math.random() * (hi - lo);
@@ -660,7 +698,7 @@ function tick() {
       continue;
     }
     if (cfg.behavior !== 'charge' && bd > reach * 0.8) {
-      const sp = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * DT;
+      const sp = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * bt * DT;
       z.x += dx / bd * sp; z.z += dz / bd * sp;
     }
     for (const o of zs) {
@@ -672,7 +710,7 @@ function tick() {
     z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
     z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
     z.r = Math.atan2(-dx, -dz);
-    if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000) { z.last = now; hurt(target, cfg.damage); }
+    if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000 / bt) { z.last = now; hurt(target, cfg.damage, zombieLabel(z)); }
   }
 
   for (const k of [...pickups.values()]) {
