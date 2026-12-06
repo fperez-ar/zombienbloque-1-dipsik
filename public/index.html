@@ -69,8 +69,8 @@
   <input id="name" maxlength="16" placeholder="Your name">
   <button id="play">PLAY</button>
   <button id="menu-settings" class="secondary">SETTINGS</button>
-  <small>WASD move, mouse aim, click fire, Space jump, Shift sprint, 1-5 / Q / E / wheel switch weapon, Tab scoreboard, P pause menu.<br>
-  Gamepad: left stick move, right stick aim, RT fire, A jump, LB/RB switch weapon, L3 sprint. Press Start to join.</small>
+  <small>WASD move, mouse aim, click fire, right click aim down sights, Space jump, Shift sprint, 1-5 / Q / E / wheel switch weapon, Tab scoreboard, P pause menu.<br>
+  Gamepad: left stick move, right stick aim, RT fire, LT aim down sights, A jump, LB/RB switch weapon, L3 sprint. Press Start to join. Buttons can be remapped in Settings.</small>
   <small><a href="/editor" style="color:#7fd0ff">Map editor</a> — import a real city square from OpenStreetMap, edit blocks, spawns, items &amp; drops.</small>
   <small id="status"></small>
 </div>
@@ -110,12 +110,20 @@
     <label>Field of view <input id="s-fov" type="range" min="60" max="110" step="1"><span id="s-fovv"></span></label>
     <label>View fog limit <input id="s-fog" type="range" min="30" max="200" step="5"><span id="s-fogv"></span></label>
     <h3>GAMEPLAY</h3>
+    <label>Mouse sensitivity <input id="s-sens" type="range" min="0.2" max="3" step="0.05"><span id="s-sensv"></span></label>
+    <label>Aim (ADS) sensitivity <input id="s-adsens" type="range" min="0.2" max="2" step="0.05"><span id="s-adsensv"></span></label>
+    <label>Gamepad sensitivity <input id="s-padsens" type="range" min="0.2" max="3" step="0.05"><span id="s-padsensv"></span></label>
+    <label><input id="s-autoaim" type="checkbox"> Auto-aim</label>
+    <label>Auto-aim strength <input id="s-aimstrength" type="range" min="0.2" max="2" step="0.05"><span id="s-aimstrengthv"></span></label>
     <label><input id="s-labels" type="checkbox"> Show player name labels</label>
     <label><input id="s-lefthand" type="checkbox"> Left hand guns</label>
     <label>Crosshair <select id="s-cross"><option value="dot">Dot</option><option value="circle">Circle</option><option value="crosshair">Crosshair</option><option value="cross">Cross</option></select></label>
     <h3>KEYMAP</h3>
     <div id="s-keys"></div>
     <div class="row"><button id="s-reset">Reset keys</button><button class="primary" id="s-back">Back</button></div>
+    <h3>CONTROLLER</h3>
+    <div id="s-pad"></div>
+    <div class="row"><button id="s-padreset">Reset controller</button></div>
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "/three/three.module.js", "three/addons/": "/three-examples/" } }</script>

@@ -444,25 +444,41 @@ function refreshModels() {
     e.mesh.remove(e.gun); e.gun = heldGun(e.cur || 'pistol'); e.mesh.add(e.gun);
   }
   for (const e of pickups.values()) { e.holder.clear(); e.holder.add(pickupProp(e.item)); }
+  for (const e of rockets.values()) {
+    const mesh = makeRocketMesh();
+    mesh.position.copy(e.mesh.position); mesh.quaternion.copy(e.mesh.quaternion);
+    scene.remove(e.mesh); scene.add(mesh); e.mesh = mesh;
+  }
 }
 
 // ---------- input ----------
 const DEFAULT_KEYS = { fwd: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', prev: 'KeyQ', next: 'KeyE', pause: 'KeyP', scores: 'Tab' };
 const KEY_LABELS = { fwd: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right', jump: 'Jump', sprint: 'Sprint', prev: 'Previous weapon', next: 'Next weapon', pause: 'Pause menu', scores: 'Scoreboard' };
+const DEFAULT_PAD = { fire: 7, ads: 6, jump: 0, sprint: 10, prev: 4, next: 5, pause: 9 };
+const PAD_LABELS = { fire: 'Fire', ads: 'Aim down sights', jump: 'Jump', sprint: 'Sprint', prev: 'Previous weapon', next: 'Next weapon', pause: 'Pause menu' };
+const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3', 'D-Up', 'D-Down', 'D-Left', 'D-Right', 'Guide'];
 const loadSaved = key => { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch { return {}; } };
-const savedSettings = loadSaved('bz-settings'), savedKeys = loadSaved('bz-keymap');
+const savedSettings = loadSaved('bz-settings'), savedKeys = loadSaved('bz-keymap'), savedPad = loadSaved('bz-padmap');
 const CROSSHAIRS = ['dot', 'circle', 'crosshair', 'cross'];
 const settings = {
   fov: Math.max(60, Math.min(110, +savedSettings.fov || 75)),
   fog: Math.max(30, Math.min(200, +savedSettings.fog || 70)),
   labels: savedSettings.labels !== false,
   leftHand: savedSettings.leftHand === true,
-  crosshair: CROSSHAIRS.includes(savedSettings.crosshair) ? savedSettings.crosshair : 'circle'
+  crosshair: CROSSHAIRS.includes(savedSettings.crosshair) ? savedSettings.crosshair : 'circle',
+  sensitivity: Math.max(.2, Math.min(3, +savedSettings.sensitivity || 1)),
+  adsSensitivity: Math.max(.2, Math.min(2, +savedSettings.adsSensitivity || .8)),
+  padSensitivity: Math.max(.2, Math.min(3, +savedSettings.padSensitivity || 1)),
+  autoAim: savedSettings.autoAim === true,
+  autoAimStrength: Math.max(.2, Math.min(2, +(savedSettings.autoAimStrength ?? 1)))
 };
 const keymap = {};
 for (const a in DEFAULT_KEYS) keymap[a] = typeof savedKeys[a] === 'string' ? savedKeys[a] : DEFAULT_KEYS[a];
+const padmap = {};
+for (const a in DEFAULT_PAD) padmap[a] = Number.isInteger(savedPad[a]) ? savedPad[a] : DEFAULT_PAD[a];
 const saveSettings = () => localStorage.setItem('bz-settings', JSON.stringify(settings));
 const saveKeymap = () => localStorage.setItem('bz-keymap', JSON.stringify(keymap));
+const savePadmap = () => localStorage.setItem('bz-padmap', JSON.stringify(padmap));
 function applySettings() {
   camera.fov = settings.fov; camera.updateProjectionMatrix();
   scene.fog.far = settings.fog; scene.fog.near = Math.max(2, settings.fog * 0.2);
@@ -478,9 +494,29 @@ function actionFor(code) {
 }
 
 const keys = {};
-let paused = false, rebinding = null, leaving = false, padStartPrev = false;
-let selectedAt = 0, yaw = 0, pitch = 0, fireHeld = false, fireEdge = false, lastShot = 0, padPrev = {};
+let paused = false, rebinding = null, padRebinding = null, padDownPrev = [], leaving = false, padStartPrev = false;
+function padButtonName(i) { return Number.isInteger(i) && i >= 0 ? (PAD_NAMES[i] || `Button ${i}`) : 'unbound'; }
+function pollPadRebind(gp) {
+  if (!padRebinding || !gp) return;
+  const down = [];
+  let hit = -1;
+  for (let i = 0; i < gp.buttons.length; i++) {
+    const isDown = gp.buttons[i].pressed || (gp.buttons[i].value ?? 0) > .5;
+    down[i] = isDown;
+    if (isDown && !padDownPrev[i] && hit < 0) hit = i;
+  }
+  padDownPrev = down;
+  if (hit < 0) return;
+  padmap[padRebinding] = hit; savePadmap();
+  padRebinding = null; renderPadmap();
+}
+let selectedAt = 0, yaw = 0, pitch = 0, fireHeld = false, fireEdge = false, lastShot = 0, padPrev = {}, adsHeld = false, adsBlend = 0;
 addEventListener('keydown', e => {
+  if (padRebinding) {
+    e.preventDefault();
+    if (e.code === 'Escape') { padRebinding = null; renderPadmap(); }
+    return;
+  }
   if (rebinding) {
     e.preventDefault();
     if (e.code !== 'Escape') {
@@ -494,14 +530,14 @@ addEventListener('keydown', e => {
   }
   const action = actionFor(e.code);
   if (!joined) {
-    if (e.code === 'Escape' && $('settings').classList.contains('show')) { rebinding = null; renderKeymap(); $('settings').classList.remove('show'); }
+    if (e.code === 'Escape' && $('settings').classList.contains('show')) { rebinding = null; padRebinding = null; renderKeymap(); renderPadmap(); $('settings').classList.remove('show'); }
     return;
   }
   if (paused) {
     if (action === 'pause' && !e.repeat) { e.preventDefault(); togglePause(); }
     else if (e.code === 'Escape') {
       if ($('confirm').classList.contains('show')) $('confirm').classList.remove('show');
-      else if ($('settings').classList.contains('show')) { rebinding = null; $('settings').classList.remove('show'); }
+      else if ($('settings').classList.contains('show')) { rebinding = null; padRebinding = null; renderKeymap(); renderPadmap(); $('settings').classList.remove('show'); }
       else closePause();
     }
     return;
@@ -518,17 +554,23 @@ addEventListener('mousedown', e => {
   if (!joined || paused) return;
   if (!document.pointerLockElement) { renderer.domElement.requestPointerLock?.(); return; }
   if (e.button === 0) { fireHeld = true; fireEdge = true; }
+  if (e.button === 2) adsHeld = true;
 });
-addEventListener('mouseup', e => { if (e.button === 0) fireHeld = false; });
+addEventListener('mouseup', e => {
+  if (e.button === 0) fireHeld = false;
+  if (e.button === 2) adsHeld = false;
+});
+addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => {
   if (!document.pointerLockElement) return;
-  yaw -= e.movementX * 0.0022;
-  pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * 0.0022));
+  const sens = 0.0022 * settings.sensitivity * (adsHeld ? settings.adsSensitivity : 1);
+  yaw -= e.movementX * sens;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * sens));
 });
 addEventListener('wheel', e => { if (joined && !paused) cycleWeapon(Math.sign(e.deltaY)); });
 document.addEventListener('pointerlockchange', () => {
   $('hint').style.display = joined && !paused && !document.pointerLockElement ? 'block' : 'none';
-  if (!document.pointerLockElement) fireHeld = false;
+  if (!document.pointerLockElement) { fireHeld = false; adsHeld = false; }
 });
 function selectWeapon(id) {
   if (id === me.cur) return;
@@ -545,6 +587,25 @@ function getPad() {
   return null;
 }
 const dz = v => Math.abs(v) < .18 ? 0 : (v - Math.sign(v) * .18) / (1 - .18);
+
+function aimAssist(dt) {
+  const ox = pos.x, oy = pos.y + 1.6, oz = pos.z;
+  let dyaw = 0, dpitch = 0, bestD = 1e9;
+  for (const e of zombies.values()) {
+    const dx = e.mesh.position.x - ox, dy = e.mesh.position.y + 1 - oy, dz2 = e.mesh.position.z - oz;
+    const flat = Math.hypot(dx, dz2), dist = Math.hypot(flat, dy);
+    if (dist < 1 || dist > 45) continue;
+    const ty = Math.atan2(-dx, -dz2), tp = Math.atan2(dy, flat);
+    const a = wrapAngle(ty - yaw), b = tp - pitch, d = Math.hypot(a, b);
+    if (d < bestD) { bestD = d; dyaw = a; dpitch = b; }
+  }
+  const strength = settings.autoAimStrength;
+  const cone = .3 * strength;
+  if (bestD > cone) return;
+  const k = Math.min(1, (1 - bestD / cone) * 9 * strength * dt);
+  yaw += dyaw * k;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch + dpitch * k));
+}
 
 // ---------- player physics ----------
 const pos = { x: 0, y: 0, z: 0 };
@@ -593,14 +654,16 @@ let last = performance.now(), acc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const gp0 = getPad();
+  if (padRebinding) pollPadRebind(gp0);
   if (!joined) {
-    const gp = getPad();
-    if (gp && gp.buttons[9]?.pressed) { padStartPrev = true; join(); }
+    const gp = gp0;
+    if (gp && gp.buttons[padmap.pause]?.pressed) { padStartPrev = true; join(); }
     renderer.render(scene, camera);
     return;
   }
-  const gp = getPad();
-  const startDown = !!gp?.buttons[9]?.pressed;
+  const gp = gp0;
+  const startDown = !!gp?.buttons[padmap.pause]?.pressed;
   if (startDown && !padStartPrev) togglePause();
   padStartPrev = startDown;
   if (paused) { renderer.render(scene, camera); return; }
@@ -609,32 +672,36 @@ function frame(now) {
   let mz = (keys.fwd ? 1 : 0) - (keys.back ? 1 : 0);
   let sprint = !!keys.sprint, jump = !!keys.jump;
   let padFire = false;
+  const padAim = !!gp && (gp.buttons[padmap.ads]?.value ?? 0) > .4;
+  const ads = adsHeld || padAim;
   if (gp) {
     const b = i => !!gp.buttons[i]?.pressed;
     mx += dz(gp.axes[0]); mz -= dz(gp.axes[1]);
     const rx = dz(gp.axes[2]), ry = dz(gp.axes[3]);
-    yaw -= rx * Math.abs(rx) * 3.2 * dt;
-    pitch = Math.max(-1.5, Math.min(1.5, pitch - ry * Math.abs(ry) * 2.4 * dt));
-    padFire = (gp.buttons[7]?.value ?? 0) > .4;
+    const look = settings.sensitivity * settings.padSensitivity * (ads ? settings.adsSensitivity : 1);
+    yaw -= rx * Math.abs(rx) * 3.2 * look * dt;
+    pitch = Math.max(-1.5, Math.min(1.5, pitch - ry * Math.abs(ry) * 2.4 * look * dt));
+    padFire = (gp.buttons[padmap.fire]?.value ?? 0) > .4;
     if (padFire && !padPrev.fire) fireEdge = true;
-    if (b(0)) jump = true;
-    if (b(10)) sprint = true;
-    if (b(4) && !padPrev.lb) cycleWeapon(-1);
-    if (b(5) && !padPrev.rb) cycleWeapon(1);
-    if (b(3) && !padPrev.y) cycleWeapon(1);
-    padPrev = { fire: padFire, lb: b(4), rb: b(5), y: b(3) };
+    if (b(padmap.jump)) jump = true;
+    if (b(padmap.sprint)) sprint = true;
+    if (b(padmap.prev) && !padPrev.prev) cycleWeapon(-1);
+    if (b(padmap.next) && !padPrev.next) cycleWeapon(1);
+    padPrev = { fire: padFire, prev: b(padmap.prev), next: b(padmap.next) };
   }
   const len = Math.hypot(mx, mz);
   if (len > 1) { mx /= len; mz /= len; }
+  if (settings.autoAim && me.alive && (ads || fireHeld || padFire)) aimAssist(dt);
 
   if (me.alive) {
-    const speed = sprint ? 9 : 6;
+    const speed = (sprint ? 9 : 6) * (ads ? .55 : 1);
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rxv = Math.cos(yaw), rzv = -Math.sin(yaw);
     pos.x += (fx * mz + rxv * mx) * speed * dt;
     pos.z += (fz * mz + rzv * mx) * speed * dt;
     const gy = terrainHeight(pos.x, pos.z);
-    if (jump && pos.y <= gy + .01) vy = 7.5;
-    vy -= 22 * dt; pos.y += vy * dt;
+    const grav = gfx.m > 0 ? 8 : 22;
+    if (jump && pos.y <= gy + .01) vy = gfx.m > 0 ? 8 : 7.5;
+    vy -= grav * dt; pos.y += vy * dt;
     if (pos.y <= gy) { pos.y = gy; vy = 0; }
     collide(.4);
     const w = items.weapons[me.cur];
@@ -646,9 +713,13 @@ function frame(now) {
   if (acc >= .05) { acc = 0; if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'state', p: [pos.x, pos.y, pos.z], yaw, pitch })); }
 
   recoil *= Math.pow(.001, dt);
+  adsBlend += ((ads ? 1 : 0) - adsBlend) * (1 - Math.exp(-16 * dt));
+  const fovNow = settings.fov * (1 - .32 * adsBlend);
+  if (Math.abs(camera.fov - fovNow) > .01) { camera.fov = fovNow; camera.updateProjectionMatrix(); }
   camera.position.set(pos.x, pos.y + (me.alive ? 1.6 : .4), pos.z);
   camera.rotation.set(pitch + recoil, yaw, me.alive ? 0 : .5);
   updateViewmodel();
+  gunMesh.position.x = (settings.leftHand ? .26 : -.26) * adsBlend;
   gunMesh.position.z += (0 - gunMesh.position.z) * .3 + recoil * 0.5;
 
   const k = 1 - Math.exp(-15 * dt);
@@ -768,7 +839,8 @@ function onMessage(m) {
 }
 function openPause() {
   if (!joined || paused) return;
-  paused = true; fireHeld = false; fireEdge = false;
+  paused = true; fireHeld = false; fireEdge = false; adsHeld = false; adsBlend = 0;
+  camera.fov = settings.fov; camera.updateProjectionMatrix();
   for (const k in keys) keys[k] = false;
   $('pause').classList.add('show');
   $('hint').style.display = 'none';
@@ -787,6 +859,7 @@ function togglePause() { paused ? closePause() : openPause(); }
 function exitGame() {
   paused = false;
   for (const id of ['pause', 'settings', 'confirm']) $(id).classList.remove('show');
+  rebinding = null; padRebinding = null;
   leaving = true;
   try { ws?.close(); } catch {}
 }
@@ -811,10 +884,29 @@ function renderKeymap() {
   $('s-lefthand').checked = settings.leftHand;
   $('s-cross').value = settings.crosshair;
 }
+function renderPadmap() {
+  const box = $('s-pad'); if (!box) return;
+  box.innerHTML = '';
+  for (const a in DEFAULT_PAD) {
+    const row = document.createElement('div'); row.className = 'keyrow';
+    const label = document.createElement('span'); label.textContent = PAD_LABELS[a] || a;
+    const btn = document.createElement('button');
+    btn.textContent = padRebinding === a ? 'press a button…' : padButtonName(padmap[a]);
+    if (padRebinding === a) btn.classList.add('listening');
+    btn.onclick = () => { padRebinding = a; padDownPrev = []; renderPadmap(); };
+    row.append(label, btn); box.append(row);
+  }
+}
 function openSettings() {
   $('s-fov').value = settings.fov; $('s-fovv').textContent = settings.fov;
   $('s-fog').value = settings.fog; $('s-fogv').textContent = settings.fog;
+  $('s-sens').value = settings.sensitivity; $('s-sensv').textContent = settings.sensitivity.toFixed(2);
+  $('s-adsens').value = settings.adsSensitivity; $('s-adsensv').textContent = settings.adsSensitivity.toFixed(2);
+  $('s-padsens').value = settings.padSensitivity; $('s-padsensv').textContent = settings.padSensitivity.toFixed(2);
+  $('s-aimstrength').value = settings.autoAimStrength; $('s-aimstrengthv').textContent = settings.autoAimStrength.toFixed(2);
+  $('s-autoaim').checked = settings.autoAim;
   renderKeymap();
+  renderPadmap();
   $('settings').classList.add('show');
 }
 $('p-resume').onclick = closePause;
@@ -829,19 +921,25 @@ $('c-yes').onclick = () => {
   if (ws?.readyState === 1) ws.send(JSON.stringify({ t: 'restart' }));
   closePause();
 };
-$('s-back').onclick = () => { rebinding = null; renderKeymap(); $('settings').classList.remove('show'); };
+$('s-back').onclick = () => { rebinding = null; padRebinding = null; renderKeymap(); renderPadmap(); $('settings').classList.remove('show'); };
 $('s-reset').onclick = () => { for (const a in DEFAULT_KEYS) keymap[a] = DEFAULT_KEYS[a]; saveKeymap(); renderKeymap(); };
+$('s-padreset').onclick = () => { for (const a in DEFAULT_PAD) padmap[a] = DEFAULT_PAD[a]; savePadmap(); renderPadmap(); };
 $('s-fov').oninput = e => { settings.fov = +e.target.value; $('s-fovv').textContent = settings.fov; applySettings(); saveSettings(); };
 $('s-fog').oninput = e => { settings.fog = +e.target.value; $('s-fogv').textContent = settings.fog; applySettings(); saveSettings(); };
 $('s-labels').onchange = e => { settings.labels = e.target.checked; applySettings(); saveSettings(); };
 $('s-lefthand').onchange = e => { settings.leftHand = e.target.checked; applySettings(); saveSettings(); };
 $('s-cross').onchange = e => { settings.crosshair = e.target.value; applySettings(); saveSettings(); };
+$('s-sens').oninput = e => { settings.sensitivity = +e.target.value; $('s-sensv').textContent = settings.sensitivity.toFixed(2); saveSettings(); };
+$('s-adsens').oninput = e => { settings.adsSensitivity = +e.target.value; $('s-adsensv').textContent = settings.adsSensitivity.toFixed(2); saveSettings(); };
+$('s-padsens').oninput = e => { settings.padSensitivity = +e.target.value; $('s-padsensv').textContent = settings.padSensitivity.toFixed(2); saveSettings(); };
+$('s-aimstrength').oninput = e => { settings.autoAimStrength = +e.target.value; $('s-aimstrengthv').textContent = settings.autoAimStrength.toFixed(2); saveSettings(); };
+$('s-autoaim').onchange = e => { settings.autoAim = e.target.checked; saveSettings(); };
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name: $('name').value.trim() || 'Player' }));
   ws.onmessage = e => onMessage(JSON.parse(e.data));
   ws.onclose = () => {
-    joined = false; paused = false; rebinding = null; fireHeld = false;
+    joined = false; paused = false; rebinding = null; padRebinding = null; fireHeld = false;
     for (const id of ['pause', 'settings', 'confirm']) $(id).classList.remove('show');
     $('menu').style.display = 'flex'; $('hud').style.display = 'none';
     $('status').textContent = leaving ? 'Left the game.' : 'Disconnected from server. Reload to retry.';
