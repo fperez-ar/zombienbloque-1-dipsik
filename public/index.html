@@ -12,8 +12,20 @@
   #menu button { background: #3ddc84; font-weight: 700; cursor: pointer; }
   #menu small { opacity: .7; max-width: 520px; line-height: 1.5; }
   #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
-  #cross { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px; border: 2px solid rgba(255,255,255,.8); border-radius: 50%; box-sizing: border-box; }
-  #cross.hit { border-color: #fff; transform: scale(1.8); } #cross.head { border-color: #ff3355; transform: scale(2.2); }
+  #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --col: rgba(255,255,255,.8); transition: transform .08s; }
+  #cross.hit { --col: #fff; transform: scale(1.6); } #cross.head { --col: #ff3355; transform: scale(2); }
+  #cross i { position: absolute; display: none; background: var(--col); }
+  #cross .ring { width: 10px; height: 10px; margin: -5px; border: 2px solid var(--col); background: none; border-radius: 50%; box-sizing: border-box; }
+  #cross .dot { width: 4px; height: 4px; margin: -2px; border-radius: 50%; }
+  #cross .l, #cross .r { height: 2px; width: 6px; margin-top: -1px; }
+  #cross .t, #cross .b { width: 2px; height: 6px; margin-left: -1px; }
+  #cross .l { right: 4px; } #cross .r { left: 4px; }
+  #cross .t { bottom: 4px; } #cross .b { top: 4px; }
+  #cross.x-dot .dot, #cross.x-circle .ring, #cross.x-crosshair .l, #cross.x-crosshair .r, #cross.x-crosshair .t, #cross.x-crosshair .b { display: block; }
+  #cross.x-cross .l, #cross.x-cross .r { display: block; margin-top: -.75px; height: 1.5px; width: 9px; }
+  #cross.x-cross .t, #cross.x-cross .b { display: block; margin-left: -.75px; width: 1.5px; height: 9px; }
+  #cross.x-cross .l { right: 0; } #cross.x-cross .r { left: 0; }
+  #cross.x-cross .t { bottom: 0; } #cross.x-cross .b { top: 0; }
   #bars { position: absolute; left: 20px; bottom: 20px; width: 260px; }
   #hpwrap { height: 18px; background: rgba(0,0,0,.5); border-radius: 4px; overflow: hidden; }
   #hp { height: 100%; width: 100%; background: #e5384f; transition: width .1s; }
@@ -39,6 +51,8 @@
   .panel.wide { min-width: min(560px, 92vw); text-align: left; }
   .panel label { display: flex; align-items: center; gap: 10px; font-size: 14px; }
   .panel input[type=range] { flex: 1; accent-color: #3ddc84; }
+  .panel input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: #3ddc84; cursor: pointer; }
+  .panel select { margin-left: auto; font-size: 14px; padding: 6px 10px; border-radius: 6px; border: 1px solid #3a4757; background: #222c3a; color: #fff; cursor: pointer; }
   .panel label span { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
   .panel .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
   .keyrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; padding: 5px 0; border-bottom: 1px solid #232d3a; }
@@ -60,7 +74,7 @@
 </div>
 <div id="hud">
   <div id="vig"></div>
-  <div id="cross"></div>
+  <div id="cross" class="x-circle"><i class="dot"></i><i class="ring"></i><i class="l"></i><i class="r"></i><i class="t"></i><i class="b"></i></div>
   <div id="mapname"></div>
   <div id="wave"></div>
   <div id="toasts"></div>
@@ -93,12 +107,16 @@
     <h2>SETTINGS</h2>
     <label>Field of view <input id="s-fov" type="range" min="60" max="110" step="1"><span id="s-fovv"></span></label>
     <label>View fog limit <input id="s-fog" type="range" min="30" max="200" step="5"><span id="s-fogv"></span></label>
+    <h3>GAMEPLAY</h3>
+    <label><input id="s-labels" type="checkbox"> Show player name labels</label>
+    <label><input id="s-lefthand" type="checkbox"> Left hand guns</label>
+    <label>Crosshair <select id="s-cross"><option value="dot">Dot</option><option value="circle">Circle</option><option value="crosshair">Crosshair</option><option value="cross">Cross</option></select></label>
     <h3>KEYMAP</h3>
     <div id="s-keys"></div>
     <div class="row"><button id="s-reset">Reset keys</button><button class="primary" id="s-back">Back</button></div>
   </div>
 </div>
-<script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "/three/three.module.js", "three/addons/": "/three-examples/" } }</script>
 <script type="module" src="client.js"></script>
 </body>
 </html>

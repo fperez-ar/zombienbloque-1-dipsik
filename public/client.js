@@ -364,9 +364,13 @@ const DEFAULT_KEYS = { fwd: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', j
 const KEY_LABELS = { fwd: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right', jump: 'Jump', sprint: 'Sprint', prev: 'Previous weapon', next: 'Next weapon', pause: 'Pause menu', scores: 'Scoreboard' };
 const loadSaved = key => { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch { return {}; } };
 const savedSettings = loadSaved('bz-settings'), savedKeys = loadSaved('bz-keymap');
+const CROSSHAIRS = ['dot', 'circle', 'crosshair', 'cross'];
 const settings = {
   fov: Math.max(60, Math.min(110, +savedSettings.fov || 75)),
-  fog: Math.max(30, Math.min(200, +savedSettings.fog || 70))
+  fog: Math.max(30, Math.min(200, +savedSettings.fog || 70)),
+  labels: savedSettings.labels !== false,
+  leftHand: savedSettings.leftHand === true,
+  crosshair: CROSSHAIRS.includes(savedSettings.crosshair) ? savedSettings.crosshair : 'circle'
 };
 const keymap = {};
 for (const a in DEFAULT_KEYS) keymap[a] = typeof savedKeys[a] === 'string' ? savedKeys[a] : DEFAULT_KEYS[a];
@@ -375,6 +379,9 @@ const saveKeymap = () => localStorage.setItem('bz-keymap', JSON.stringify(keymap
 function applySettings() {
   camera.fov = settings.fov; camera.updateProjectionMatrix();
   scene.fog.far = settings.fog; scene.fog.near = Math.max(2, settings.fog * 0.2);
+  for (const e of players.values()) if (e.lab) e.lab.visible = settings.labels;
+  $('cross').className = 'x-' + settings.crosshair;
+  gunMesh.scale.x = settings.leftHand ? -1 : 1;
 }
 applySettings();
 function actionFor(code) {
@@ -638,7 +645,7 @@ function onMessage(m) {
     case 'fx': {
       const w = items.weapons[m.w];
       const mine = m.id === myId;
-      const from = mine ? camera.localToWorld(new THREE.Vector3(.25, -.2, -.7)) : new THREE.Vector3(...m.from);
+      const from = mine ? camera.localToWorld(new THREE.Vector3(settings.leftHand ? -.25 : .25, -.2, -.7)) : new THREE.Vector3(...m.from);
       for (const to of m.to) addTracer(from, new THREE.Vector3(...to));
       beep(w?.pitch ?? 250, .09, 'square', mine ? .07 : .025);
       break;
@@ -686,6 +693,9 @@ function renderKeymap() {
     btn.onclick = () => { rebinding = a; renderKeymap(); };
     row.append(label, btn); box.append(row);
   }
+  $('s-labels').checked = settings.labels;
+  $('s-lefthand').checked = settings.leftHand;
+  $('s-cross').value = settings.crosshair;
 }
 function openSettings() {
   $('s-fov').value = settings.fov; $('s-fovv').textContent = settings.fov;
@@ -708,6 +718,9 @@ $('s-back').onclick = () => { rebinding = null; renderKeymap(); $('settings').cl
 $('s-reset').onclick = () => { for (const a in DEFAULT_KEYS) keymap[a] = DEFAULT_KEYS[a]; saveKeymap(); renderKeymap(); };
 $('s-fov').oninput = e => { settings.fov = +e.target.value; $('s-fovv').textContent = settings.fov; applySettings(); saveSettings(); };
 $('s-fog').oninput = e => { settings.fog = +e.target.value; $('s-fogv').textContent = settings.fog; applySettings(); saveSettings(); };
+$('s-labels').onchange = e => { settings.labels = e.target.checked; applySettings(); saveSettings(); };
+$('s-lefthand').onchange = e => { settings.leftHand = e.target.checked; applySettings(); saveSettings(); };
+$('s-cross').onchange = e => { settings.crosshair = e.target.value; applySettings(); saveSettings(); };
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name: $('name').value.trim() || 'Player' }));
@@ -734,4 +747,4 @@ $('name').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 addEventListener('gamepadconnected', e => { $('status').textContent = `Gamepad detected: ${e.gamepad.id}`; });
 requestAnimationFrame(frame);
 /* debug hook (opt-in via ?debug) */
-if (location.search.includes('debug')) window.__game = { get obstacles() { return obstacles; }, set obstacles(v) { obstacles = v; }, worldGroup, buildWorld, collide, pos, arena: () => arena };
+if (location.search.includes('debug')) window.__game = { get obstacles() { return obstacles; }, set obstacles(v) { obstacles = v; }, worldGroup, buildWorld, collide, pos, arena: () => arena, gunMesh, assets, pickupProp, heldGun, pickups, players, camera, scene, me, updateViewmodel, renderer, terrainHeight, get terrain() { return terrain; } };
