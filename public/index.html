@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block Zombies LAN</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; color: #fff; user-select: none; }
+  canvas { display: block; }
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; background: rgba(10,14,22,.92); z-index: 10; text-align: center; }
+  #menu input, #menu button { font-size: 18px; padding: 10px 16px; border-radius: 6px; border: 0; }
+  #menu button { background: #3ddc84; font-weight: 700; cursor: pointer; }
+  #menu small { opacity: .7; max-width: 520px; line-height: 1.5; }
+  #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; margin: -5px; border: 2px solid rgba(255,255,255,.8); border-radius: 50%; box-sizing: border-box; }
+  #cross.hit { border-color: #fff; transform: scale(1.8); } #cross.head { border-color: #ff3355; transform: scale(2.2); }
+  #bars { position: absolute; left: 20px; bottom: 20px; width: 260px; }
+  #hpwrap { height: 18px; background: rgba(0,0,0,.5); border-radius: 4px; overflow: hidden; }
+  #hp { height: 100%; width: 100%; background: #e5384f; transition: width .1s; }
+  #weapon { margin-top: 8px; font-size: 22px; font-weight: 700; text-shadow: 0 1px 3px #000; }
+  #buff { color: #ff6bff; font-size: 14px; }
+  #mapname { position: absolute; top: 14px; left: 14px; font-size: 12px; opacity: .55; letter-spacing: .5px; }
+  #wave { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); font-size: 20px; font-weight: 700; text-shadow: 0 1px 3px #000; }
+  #score { position: absolute; top: 14px; right: 14px; font-size: 14px; background: rgba(0,0,0,.4); padding: 8px 12px; border-radius: 6px; min-width: 160px; }
+  #toasts { position: absolute; left: 20px; top: 14px; font-size: 14px; }
+  #toasts div { background: rgba(0,0,0,.5); padding: 4px 10px; margin-bottom: 4px; border-radius: 4px; }
+  #vig { position: absolute; inset: 0; box-shadow: inset 0 0 160px 40px rgba(255,0,30,.0); transition: box-shadow .4s; }
+  #down { position: absolute; top: 40%; width: 100%; text-align: center; font-size: 36px; font-weight: 800; color: #ff3355; display: none; text-shadow: 0 2px 6px #000; }
+  #hint { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: .8; display: none; }
+  .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(6,10,16,.8); z-index: 20; }
+  .overlay.show { display: flex; }
+  .panel { background: #161c26; border: 1px solid #2b3544; border-radius: 10px; padding: 24px 28px; min-width: 280px; max-height: 90vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.6); }
+  .panel h2 { margin: 0 0 6px; font-size: 22px; letter-spacing: 2px; }
+  .panel h3 { margin: 14px 0 2px; font-size: 14px; letter-spacing: 1px; opacity: .8; text-align: left; }
+  .panel button { font-size: 16px; padding: 10px 14px; border-radius: 6px; border: 1px solid #3a4757; background: #222c3a; color: #fff; font-weight: 600; cursor: pointer; }
+  .panel button:hover { background: #2c3a4d; }
+  .panel button.primary { background: #3ddc84; border-color: #3ddc84; color: #08200f; }
+  .panel small { opacity: .65; line-height: 1.5; }
+  .panel.wide { min-width: min(560px, 92vw); text-align: left; }
+  .panel label { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+  .panel input[type=range] { flex: 1; accent-color: #3ddc84; }
+  .panel label span { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+  .panel .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px; }
+  .keyrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; padding: 5px 0; border-bottom: 1px solid #232d3a; }
+  .keyrow button { min-width: 120px; font-size: 13px; padding: 6px 10px; }
+  .keyrow button.listening { background: #3ddc84; border-color: #3ddc84; color: #08200f; }
+  #settings { z-index: 21; }
+  #confirm { z-index: 22; }
+</style>
+</head>
+<body>
+<div id="menu">
+  <h1>BLOCK ZOMBIES</h1>
+  <input id="name" maxlength="16" placeholder="Your name">
+  <button id="play">PLAY</button>
+  <small>WASD move, mouse aim, click fire, Space jump, Shift sprint, 1-5 / Q / E / wheel switch weapon, Tab scoreboard, P pause menu.<br>
+  Gamepad: left stick move, right stick aim, RT fire, A jump, LB/RB switch weapon, L3 sprint. Press Start to join.</small>
+  <small><a href="/editor" style="color:#7fd0ff">Map editor</a> — import a real city square from OpenStreetMap, edit blocks, spawns, items &amp; drops.</small>
+  <small id="status"></small>
+</div>
+<div id="hud">
+  <div id="vig"></div>
+  <div id="cross"></div>
+  <div id="mapname"></div>
+  <div id="wave"></div>
+  <div id="toasts"></div>
+  <div id="score"></div>
+  <div id="bars"><div id="hpwrap"><div id="hp"></div></div><div id="weapon"></div><div id="buff"></div></div>
+  <div id="down">YOU ARE DOWN</div>
+  <div id="hint">Click the game to capture the mouse</div>
+</div>
+<div id="pause" class="overlay">
+  <div class="panel">
+    <h2>PAUSED</h2>
+    <button class="primary" id="p-resume">Resume</button>
+    <button id="p-editor">Map editor</button>
+    <button id="p-restart">Restart&hellip;</button>
+    <button id="p-settings">Settings</button>
+    <button id="p-exit">Exit</button>
+    <small>Press P to resume</small>
+  </div>
+</div>
+<div id="confirm" class="overlay">
+  <div class="panel">
+    <h2>RESTART?</h2>
+    <small>Resets waves, scores and weapons for every player on this server.</small>
+    <button class="primary" id="c-yes">Restart match</button>
+    <button id="c-no">Cancel</button>
+  </div>
+</div>
+<div id="settings" class="overlay">
+  <div class="panel wide">
+    <h2>SETTINGS</h2>
+    <label>Field of view <input id="s-fov" type="range" min="60" max="110" step="1"><span id="s-fovv"></span></label>
+    <label>View fog limit <input id="s-fog" type="range" min="30" max="200" step="5"><span id="s-fogv"></span></label>
+    <h3>KEYMAP</h3>
+    <div id="s-keys"></div>
+    <div class="row"><button id="s-reset">Reset keys</button><button class="primary" id="s-back">Back</button></div>
+  </div>
+</div>
+<script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
+<script type="module" src="client.js"></script>
+</body>
+</html>

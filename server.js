@@ -1,0 +1,557 @@
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { WebSocketServer } = require('ws');
+const { fetchOsmMap, geocode, osmToMapFromJson } = require('./osm');
+
+const PORT = +process.env.PORT || 3000;
+const TICK = 20, DT = 1 / TICK;
+const MAX_ZOMBIES = 30;
+const PUBLIC = path.join(__dirname, 'public');
+const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
+const ITEMS_PATH = path.join(__dirname, 'items.json');
+const MAPS_DIR = path.join(__dirname, 'maps');
+const CONFIG_PATH = path.join(__dirname, 'config.json');
+fs.mkdirSync(MAPS_DIR, { recursive: true });
+
+let items = JSON.parse(fs.readFileSync(ITEMS_PATH, 'utf8'));
+fs.watchFile(ITEMS_PATH, { interval: 1000 }, () => {
+  try {
+    items = JSON.parse(fs.readFileSync(ITEMS_PATH, 'utf8'));
+    console.log('items.json reloaded');
+    broadcast({ t: 'items', items });
+  } catch (e) { console.log('items.json NOT reloaded:', e.message); }
+});
+
+/* ---------------- maps ---------------- */
+const KIND_DEFAULT_H = { building: 8, road: 0.06, wall: 4, water: 0.05 };
+
+function num(v, d = 0) { return Number.isFinite(+v) ? +v : d; }
+function sanitizeBlock(b) {
+  const kind = typeof b.kind === 'string' ? b.kind : 'building';
+  return {
+    x: Math.round(num(b.x) * 100) / 100,
+    z: Math.round(num(b.z) * 100) / 100,
+    w: Math.max(0.2, Math.round(num(b.w, 2) * 100) / 100),
+    d: Math.max(0.2, Math.round(num(b.d, 2) * 100) / 100),
+    h: Math.max(0.02, Math.round(num(b.h, KIND_DEFAULT_H[kind] ?? 6) * 100) / 100),
+    rot: ((Math.round(num(b.rot) * 10) / 10) % 360 + 360) % 360,
+    kind, c: Math.abs(Math.trunc(num(b.c))) % 8,
+    solid: kind === 'road' || kind === 'water' ? false : b.solid !== false
+  };
+}
+function pt(p) { return { x: Math.round(num(p.x) * 100) / 100, z: Math.round(num(p.z) * 100) / 100 }; }
+function sanitizeMap(m, id) {
+  return {
+    id, name: String(m.name || id || 'map').slice(0, 60),
+    size: Math.max(20, Math.min(2000, Math.round(num(m.size, 150)))),
+    origin: m.origin && Number.isFinite(+m.origin.lat) ? m.origin : null,
+    blocks: (Array.isArray(m.blocks) ? m.blocks : []).slice(0, 20000).map(sanitizeBlock),
+    playerSpawns: (Array.isArray(m.playerSpawns) ? m.playerSpawns : []).slice(0, 64).map(pt),
+    zombieSpawns: (Array.isArray(m.zombieSpawns) ? m.zombieSpawns : []).slice(0, 256).map(pt),
+    itemSpawns: (Array.isArray(m.itemSpawns) ? m.itemSpawns : []).slice(0, 256).map(s => ({ ...pt(s), item: String(s.item || 'medkit'), respawn: Math.max(0, num(s.respawn, 20)) })),
+    drops: m.drops && typeof m.drops === 'object' ? m.drops : undefined,
+    waves: m.waves && typeof m.waves === 'object' ? m.waves : undefined
+  };
+}
+function fallbackMap() {
+  const blocks = [], size = 200;
+  for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) {
+    if (Math.abs(i) < 2 && Math.abs(j) < 2) continue;
+    if ((i + j) % 3 === 0) continue;
+    blocks.push(sanitizeBlock({ x: i * 22, z: j * 22, w: 9 + (Math.abs(i * 7 + j * 3) % 5), d: 7 + (Math.abs(i * 3 + j * 11) % 6), h: 5 + (Math.abs(i * 13 + j) % 4) * 2.5, kind: 'building', c: Math.abs(i * 5 + j * 3) % 5 }));
+  }
+  return sanitizeMap({ name: 'Default city', size, blocks,
+    playerSpawns: [{ x: 0, z: 0 }, { x: 4, z: 3 }, { x: -4, z: -2 }],
+    zombieSpawns: [{ x: 0, z: -50 }, { x: 50, z: 0 }, { x: 0, z: 50 }, { x: -50, z: 0 }, { x: 35, z: 35 }, { x: -35, z: -35 }],
+    itemSpawns: [{ x: 8, z: 8, item: 'medkit' }, { x: -9, z: 6, item: 'ammo_box' }]
+  }, 'default');
+}
+function listMaps() {
+  return fs.readdirSync(MAPS_DIR).filter(f => f.endsWith('.json')).map(f => {
+    const id = f.slice(0, -5);
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(MAPS_DIR, f), 'utf8'));
+      return { id, name: m.name || id, size: m.size, blocks: (m.blocks || []).length };
+    } catch { return { id, name: id, broken: true }; }
+  });
+}
+function readMap(id) {
+  if (!/^[a-z0-9_-]{1,60}$/i.test(id)) return null;
+  const f = path.join(MAPS_DIR, id + '.json');
+  if (!fs.existsSync(f)) return null;
+  try { return sanitizeMap(JSON.parse(fs.readFileSync(f, 'utf8')), id); } catch (e) { console.log('bad map', id, e.message); return null; }
+}
+function saveMap(id, m) {
+  if (!/^[a-z0-9_-]{1,60}$/i.test(id)) throw new Error('invalid map id');
+  const clean = sanitizeMap(m, id);
+  fs.writeFileSync(path.join(MAPS_DIR, id + '.json'), JSON.stringify(clean, null, 1));
+  return clean;
+}
+function loadConfig() { try { return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch { return {}; } }
+function saveConfig(c) { fs.writeFileSync(CONFIG_PATH, JSON.stringify(c, null, 2)); }
+
+let activeId = loadConfig().map || 'default';
+let map = readMap(activeId) || fallbackMap();
+if (!readMap(activeId)) { try { saveMap('default', map); } catch (e) { console.log(e.message); } activeId = 'default'; }
+
+function applyMapFile(id) {
+  const m = readMap(id);
+  if (!m) return false;
+  map = m;
+  obstacles.length = 0; obstacles.push(...map.blocks);
+  arena = map.size / 2;
+  resetGame();
+  broadcast({ t: 'map', map, arena, obstacles, spawn: map.playerSpawns[0] || { x: 0, z: 0 } });
+  return true;
+}
+
+function setActive(id) {
+  if (!applyMapFile(id)) return false;
+  activeId = id;
+  saveConfig({ ...loadConfig(), map: id });
+  toast(`Map: ${map.name}`);
+  return true;
+}
+
+/* ---------------- http ---------------- */
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
+
+function readBody(req, limit = 12 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let data = '', size = 0;
+    req.setEncoding('utf8');
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); req.destroy(); } else data += c; });
+    req.on('end', () => resolve(data));
+    req.on('error', reject);
+  });
+}
+function json(res, code, obj) { const s = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(s); }
+
+async function api(req, res, url, q) {
+  const m = url.match(/^\/api\/maps\/([^/]+)$/);
+  try {
+    if (url === '/api/maps' && req.method === 'GET') return json(res, 200, { active: activeId, maps: listMaps() });
+    if (m) {
+      const id = m[1];
+      if (req.method === 'GET') { const map = readMap(id); return map ? json(res, 200, map) : json(res, 404, { error: 'not found' }); }
+      if (req.method === 'PUT' || req.method === 'POST') {
+        const map = saveMap(id, JSON.parse(await readBody(req)));
+        if (id === activeId) applyMapFile(id);
+        return json(res, 200, { ok: true, map });
+      }
+      if (req.method === 'DELETE') {
+        if (id === activeId) return json(res, 400, { error: 'cannot delete the active map — activate another map first' });
+        const f = path.join(MAPS_DIR, id + '.json');
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+        return json(res, 200, { ok: true });
+      }
+    }
+    if (url === '/api/active' && req.method === 'POST') {
+      const { id } = JSON.parse(await readBody(req));
+      return json(res, setActive(id) ? 200 : 404, { ok: !!readMap(id), active: activeId });
+    }
+    if (url === '/api/items') {
+      if (req.method === 'GET') return json(res, 200, items);
+      if (req.method === 'PUT') {
+        const next = JSON.parse(await readBody(req));
+        JSON.stringify(next); // validate serializable
+        if (!next.weapons || !next.zombies || !next.pickups) throw new Error('items.json needs weapons, zombies and pickups');
+        fs.writeFileSync(ITEMS_PATH, JSON.stringify(next, null, 2));
+        items = next; broadcast({ t: 'items', items });
+        return json(res, 200, { ok: true });
+      }
+    }
+    if (url === '/api/osm' && req.method === 'GET') {
+      const lat = +q.get('lat'), lon = +q.get('lon'), size = Math.max(40, Math.min(1200, +q.get('size') || 150));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return json(res, 400, { error: 'lat/lon required' });
+      const map = await fetchOsmMap({ lat, lon, size, name: q.get('name') || undefined });
+      return json(res, 200, map);
+    }
+    if (url === '/api/osm-raw' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req));
+      if (!body || !Array.isArray(body.elements)) return json(res, 400, { error: 'elements[] required' });
+      const map = osmToMapFromJson({ elements: body.elements }, { name: body.name, size: body.size });
+      return json(res, 200, map);
+    }
+    if (url === '/api/geocode' && req.method === 'GET') return json(res, 200, await geocode(q.get('q') || ''));
+    return json(res, 404, { error: 'unknown endpoint' });
+  } catch (e) {
+    return json(res, 500, { error: e.message });
+  }
+}
+
+function handler(req, res) {
+  const parsed = new URL(req.url, 'http://x');
+  const url = decodeURIComponent(parsed.pathname);
+  if (url.startsWith('/api/')) return api(req, res, url, parsed.searchParams);
+  const isThree = url.startsWith('/three/');
+  const base = isThree ? THREE_DIR : PUBLIC;
+  const file = path.join(base, isThree ? url.slice(7) : (url === '/' ? 'index.html' : url === '/editor' ? 'editor.html' : url));
+  if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+}
+
+const keyPath = path.join(__dirname, 'key.pem'), certPath = path.join(__dirname, 'cert.pem');
+const useTLS = fs.existsSync(keyPath) && fs.existsSync(certPath);
+const server = useTLS
+  ? https.createServer({ key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }, handler)
+  : http.createServer(handler);
+const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 * 1024 });
+
+/* ---------------- game state ---------------- */
+let arena = map.size / 2;
+const obstacles = map.blocks.slice();
+
+function pushOut(o, r) {
+  for (const b of obstacles) {
+    if (b.solid === false) continue;
+    const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    const wx = o.x - b.x, wz = o.z - b.z;
+    let lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
+    const hx = b.w / 2, hz = b.d / 2;
+    const cx = Math.max(-hx, Math.min(lx, hx));
+    const cz = Math.max(-hz, Math.min(lz, hz));
+    let dx = lx - cx, dz = lz - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= r * r) continue;
+    if (d2 > 1e-8) {
+      const d = Math.sqrt(d2);
+      lx = cx + dx / d * r; lz = cz + dz / d * r;
+    } else {
+      const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
+      if (px < pz) lx = (lx >= 0 ? 1 : -1) * (hx + r);
+      else lz = (lz >= 0 ? 1 : -1) * (hz + r);
+    }
+    o.x = b.x + lx * ca - lz * sa;
+    o.z = b.z + lx * sa + lz * ca;
+  }
+}
+
+function blockRay(b, o, d) {
+  const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const wx = o[0] - b.x, wz = o[2] - b.z;
+  const lo = [wx * ca + wz * sa, o[1], -wx * sa + wz * ca];
+  const ld = [d[0] * ca + d[2] * sa, d[1], -d[0] * sa + d[2] * ca];
+  return rayBox(lo, ld, [-b.w / 2, 0, -b.d / 2], [b.w / 2, b.h, b.d / 2]);
+}
+
+function rayBox(o, d, min, max) {
+  let tmin = 0, tmax = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) { if (o[i] < min[i] || o[i] > max[i]) return -1; }
+    else {
+      let t1 = (min[i] - o[i]) / d[i], t2 = (max[i] - o[i]) / d[i];
+      if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+      tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return -1;
+    }
+  }
+  return tmin;
+}
+
+let nextId = 1, spawnCursor = 0;
+const players = new Map(), zombies = new Map(), pickups = new Map();
+const game = { n: 0, state: 'intermission', timer: 5, toSpawn: 0, spawnCd: 0 };
+let respawnQueue = [];
+
+const r2 = v => Math.round(v * 100) / 100;
+spawnMapItems();
+function send(p, m) { if (p.ws.readyState === 1) p.ws.send(JSON.stringify(m)); }
+function broadcast(m) { const s = JSON.stringify(m); for (const c of wss.clients) if (c.readyState === 1) c.send(s); }
+const toast = text => broadcast({ t: 'msg', text });
+
+function spawnPoint() {
+  const list = map.playerSpawns;
+  if (list.length) return list[spawnCursor++ % list.length];
+  return { x: 0, z: 0 };
+}
+function resetPlayer(p, full) {
+  p.hp = 100; p.alive = true;
+  const s = spawnPoint();
+  p.pos = [s.x, 0, s.z];
+  if (full) {
+    p.weapons = { pistol: true }; p.ammo = {}; p.cur = 'pistol';
+    p.score = 0; p.kills = 0; p.dmgUntil = 0;
+  }
+}
+function newPlayer(ws, name) {
+  const p = { id: nextId++, ws, name: String(name || 'Player').slice(0, 16) || 'Player', yaw: 0, pitch: 0, lastShot: 0, dmgMult: 1 };
+  resetPlayer(p, true);
+  return p;
+}
+
+function spawnMapItems() {
+  pickups.clear(); respawnQueue = [];
+  for (const s of map.itemSpawns) addMapItem(s);
+}
+function addMapItem(s) {
+  const id = nextId++;
+  pickups.set(id, { id, item: s.item, x: s.x, z: s.z, expires: Infinity, spawn: s });
+}
+
+function startWave() {
+  game.n++; game.state = 'active';
+  const w = map.waves || {};
+  game.toSpawn = (w.base ?? 6) + (w.perWave ?? 4) * game.n; game.spawnCd = 0;
+  toast(`Wave ${game.n} - ${game.toSpawn} zombies`);
+}
+function endWave() {
+  game.state = 'intermission'; game.timer = 8;
+  for (const p of players.values()) {
+    if (!p.alive) resetPlayer(p, false); else p.hp = Math.min(100, p.hp + 20);
+  }
+  toast(`Wave ${game.n} cleared. Downed players are back up.`);
+}
+function resetGame() {
+  game.n = 0; game.state = 'intermission'; game.timer = 5;
+  zombies.clear(); spawnMapItems();
+  for (const p of players.values()) { resetPlayer(p, true); send(p, { t: 'restart', spawn: p.pos }); }
+  toast('New game');
+}
+function pickType() {
+  const n = game.n, r = Math.random();
+  const tank = n >= 3 ? Math.min(0.04 * (n - 2), 0.2) : 0;
+  const fast = n >= 2 ? Math.min(0.06 * (n - 1), 0.35) : 0;
+  return r < tank ? 'tank' : r < tank + fast ? 'fast' : 'normal';
+}
+function zombieSpawnPos() {
+  const list = map.zombieSpawns;
+  if (list.length) {
+    const s = list[Math.floor(Math.random() * list.length)];
+    return { x: s.x, z: s.z };
+  }
+  const a = Math.random() * 6.283, rad = arena - 1.5;
+  return { x: Math.cos(a) * rad, z: Math.sin(a) * rad };
+}
+function spawnZombie() {
+  const type = pickType(), cfg = items.zombies[type] || items.zombies.normal;
+  const s = zombieSpawnPos();
+  const maxHp = (40 + 8 * game.n) * (cfg.hp || 1);
+  const z = { id: nextId++, type, x: s.x, z: s.z, r: 0, hp: maxHp, maxHp, last: 0 };
+  zombies.set(z.id, z);
+}
+
+function dropConfig() { return map.drops && map.drops.table ? map.drops : items.drops; }
+function rollDrop(z) {
+  const d = dropConfig(), cfg = items.zombies[z.type] || {};
+  if (Math.random() > d.baseChance * (cfg.dropMult ?? 1)) return;
+  const pool = d.table.filter(e => (e.minWave || 0) <= game.n && items.pickups[e.item]);
+  const total = pool.reduce((s, e) => s + (e.weight || 0), 0);
+  if (!total) return;
+  let r = Math.random() * total, pick = pool[0];
+  for (const e of pool) { r -= e.weight || 0; if (r <= 0) { pick = e; break; } }
+  const id = nextId++;
+  pickups.set(id, { id, item: pick.item, x: z.x, z: z.z, expires: Date.now() + (d.lifetime || 30) * 1000 });
+}
+function applyPickup(p, key) {
+  const def = items.pickups[key];
+  if (!def) return true;
+  switch (def.type) {
+    case 'health':
+      if (p.hp >= 100) return false;
+      p.hp = Math.min(100, p.hp + def.amount); break;
+    case 'ammo': {
+      let any = false;
+      for (const w of Object.keys(p.weapons)) {
+        const wd = items.weapons[w];
+        if (!wd || wd.infinite) continue;
+        p.ammo[w] = Math.min(wd.maxAmmo, (p.ammo[w] || 0) + Math.ceil(wd.maxAmmo * def.fraction));
+        any = true;
+      }
+      if (!any) return false; break;
+    }
+    case 'weapon': {
+      const wd = items.weapons[def.weapon];
+      if (!wd) return true;
+      p.weapons[def.weapon] = true;
+      p.ammo[def.weapon] = Math.min(wd.maxAmmo, (p.ammo[def.weapon] || 0) + (def.ammo ?? wd.startAmmo));
+      p.cur = def.weapon; break;
+    }
+    case 'powerup':
+      p.dmgMult = def.mult || 2; p.dmgUntil = Date.now() + (def.duration || 15) * 1000; break;
+    case 'nuke':
+      for (const z of [...zombies.values()]) killZombie(z, p, true); break;
+  }
+  send(p, { t: 'msg', text: def.label || key });
+  return true;
+}
+
+function killZombie(z, killer, noDrop) {
+  if (!zombies.delete(z.id)) return;
+  const cfg = items.zombies[z.type] || {};
+  if (killer) { killer.kills++; killer.score += cfg.score || 60; }
+  if (!noDrop) rollDrop(z);
+}
+
+function shoot(p, m) {
+  const w = items.weapons[p.cur];
+  if (!p.alive || !w) return;
+  const now = Date.now();
+  if (now - p.lastShot < (1000 / w.rate) * 0.8) return;
+  if (!w.infinite) { if ((p.ammo[p.cur] || 0) <= 0) return; p.ammo[p.cur]--; }
+  p.lastShot = now;
+  const yaw = num(m.yaw, p.yaw), pitch = Math.max(-1.55, Math.min(1.55, num(m.pitch, p.pitch)));
+  const o = [p.pos[0], p.pos[1] + 1.6, p.pos[2]];
+  const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+  const mult = now < p.dmgUntil ? p.dmgMult : 1;
+  const ends = []; let anyHit = false, anyHead = false, anyKill = false;
+  const damage = new Map();
+
+  for (let i = 0; i < (w.pellets || 1); i++) {
+    const d = [fwd[0] + (Math.random() - .5) * 2 * w.spread, fwd[1] + (Math.random() - .5) * 2 * w.spread, fwd[2] + (Math.random() - .5) * 2 * w.spread];
+    const len = Math.hypot(...d); d[0] /= len; d[1] /= len; d[2] /= len;
+    let best = w.range, hit = null, head = false;
+    if (d[1] < 0) best = Math.min(best, -o[1] / d[1]);
+    for (const b of obstacles) {
+      if (b.solid === false) continue;
+      const t = blockRay(b, o, d);
+      if (t >= 0 && t < best) best = t;
+    }
+    for (const z of zombies.values()) {
+      const s = (items.zombies[z.type] || {}).scale || 1, hw = 0.35 * s, hh = 0.25 * s;
+      const th = rayBox(o, d, [z.x - hh, 1.4 * s, z.z - hh], [z.x + hh, 1.9 * s, z.z + hh]);
+      if (th >= 0 && th < best) { best = th; hit = z; head = true; }
+      const tb = rayBox(o, d, [z.x - hw, 0, z.z - hw], [z.x + hw, 1.4 * s, z.z + hw]);
+      if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
+    }
+    ends.push([r2(o[0] + d[0] * best), r2(o[1] + d[1] * best), r2(o[2] + d[2] * best)]);
+    if (hit) {
+      anyHit = true; anyHead = anyHead || head;
+      damage.set(hit, (damage.get(hit) || 0) + w.damage * (head ? 2 : 1) * mult);
+      p.score += head ? 15 : 10;
+    }
+  }
+  for (const [z, dmg] of damage) {
+    z.hp -= dmg;
+    if (z.hp <= 0) { killZombie(z, p, false); anyKill = true; }
+  }
+  broadcast({ t: 'fx', id: p.id, from: o, to: ends, w: p.cur });
+  if (anyHit) send(p, { t: 'hit', head: anyHead, kill: anyKill });
+}
+
+function hurt(p, dmg) {
+  if (!p.alive) return;
+  p.hp -= dmg;
+  send(p, { t: 'hurt' });
+  if (p.hp <= 0) {
+    p.hp = 0; p.alive = false;
+    toast(`${p.name} is down`);
+  }
+}
+
+function tick() {
+  if (!players.size) return;
+  const now = Date.now();
+  const live = [...players.values()].filter(p => p.alive);
+
+  if (game.state === 'intermission') {
+    game.timer -= DT;
+    if (game.timer <= 0) startWave();
+  } else if (game.state === 'active') {
+    game.spawnCd -= DT;
+    if (game.toSpawn > 0 && game.spawnCd <= 0 && zombies.size < MAX_ZOMBIES) {
+      spawnZombie(); game.toSpawn--; game.spawnCd = Math.max(0.3, 1.2 - 0.05 * game.n);
+    }
+    if (game.toSpawn === 0 && zombies.size === 0) endWave();
+    if (!live.length) { game.state = 'over'; game.timer = 6; toast('Everyone is down!'); }
+  } else if (game.state === 'over') {
+    game.timer -= DT;
+    if (game.timer <= 0) resetGame();
+  }
+
+  for (let i = respawnQueue.length - 1; i >= 0; i--) {
+    if (now >= respawnQueue[i].at) { addMapItem(respawnQueue[i].spawn); respawnQueue.splice(i, 1); }
+  }
+
+  const zs = [...zombies.values()];
+  for (const z of zs) {
+    const cfg = items.zombies[z.type] || items.zombies.normal;
+    let target = null, bd = Infinity;
+    for (const p of live) {
+      const d = Math.hypot(p.pos[0] - z.x, p.pos[2] - z.z);
+      if (d < bd) { bd = d; target = p; }
+    }
+    if (!target) continue;
+    const dx = target.pos[0] - z.x, dz = target.pos[2] - z.z;
+    const reach = 0.6 + 0.5 * cfg.scale;
+    if (bd > reach * 0.8) {
+      const sp = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * DT;
+      z.x += dx / bd * sp; z.z += dz / bd * sp;
+    }
+    for (const o of zs) {
+      if (o === z) continue;
+      const ox = z.x - o.x, oz = z.z - o.z, od = Math.hypot(ox, oz);
+      if (od > 0 && od < 0.8) { z.x += ox / od * 0.04; z.z += oz / od * 0.04; }
+    }
+    pushOut(z, 0.4 * cfg.scale);
+    z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
+    z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
+    z.r = Math.atan2(-dx, -dz);
+    if (bd < reach && now - z.last > 1000) { z.last = now; hurt(target, cfg.damage); }
+  }
+
+  for (const k of [...pickups.values()]) {
+    if (now > k.expires) { pickups.delete(k.id); continue; }
+    for (const p of live) {
+      if (Math.hypot(p.pos[0] - k.x, p.pos[2] - k.z) < 1.5 && applyPickup(p, k.item)) {
+        pickups.delete(k.id);
+        if (k.spawn) respawnQueue.push({ spawn: k.spawn, at: now + (k.spawn.respawn ?? 20) * 1000 });
+        break;
+      }
+    }
+  }
+
+  const snap = JSON.stringify({
+    t: 'snap',
+    w: { n: game.n, state: game.state, timer: Math.ceil(game.timer), left: game.toSpawn + zombies.size, map: map.name },
+    p: [...players.values()].map(p => [p.id, p.name, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), r2(p.pitch), p.alive ? 1 : 0, p.cur, p.score, p.kills]),
+    z: [...zombies.values()].map(z => [z.id, z.type, r2(z.x), r2(z.z), r2(z.r), Math.round(z.hp), Math.round(z.maxHp)]),
+    k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)])
+  });
+  for (const p of players.values()) {
+    if (p.ws.readyState !== 1) continue;
+    p.ws.send(snap);
+    const order = Object.keys(items.weapons).filter(w => p.weapons[w]);
+    send(p, { t: 'me', hp: Math.round(p.hp), alive: p.alive, weapons: order, ammo: p.ammo, cur: p.cur, dmg: Math.max(0, Math.ceil((p.dmgUntil - now) / 1000)) });
+  }
+}
+setInterval(tick, 1000 / TICK);
+
+wss.on('connection', ws => {
+  let p = null;
+  ws.on('message', raw => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === 'join' && !p) {
+      p = newPlayer(ws, m.name); players.set(p.id, p);
+      send(p, { t: 'welcome', id: p.id, items, obstacles, arena, map: { id: activeId, name: map.name, size: map.size }, spawn: spawnPoint() });
+      toast(`${p.name} joined`);
+      return;
+    }
+    if (!p) return;
+    if (m.t === 'state' && p.alive && Array.isArray(m.p)) {
+      p.pos = [Math.max(-arena + .5, Math.min(arena - .5, num(m.p[0]))), Math.max(0, Math.min(6, num(m.p[1]))), Math.max(-arena + .5, Math.min(arena - .5, num(m.p[2])))];
+      p.yaw = num(m.yaw); p.pitch = num(m.pitch);
+    } else if (m.t === 'shoot') shoot(p, m);
+    else if (m.t === 'restart') resetGame();
+    else if (m.t === 'weapon' && p.weapons[m.id] && items.weapons[m.id]) p.cur = m.id;
+  });
+  ws.on('close', () => {
+    if (p) { players.delete(p.id); toast(`${p.name} left`); }
+    if (!players.size) resetGame();
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  const proto = useTLS ? 'https' : 'http';
+  console.log(`Block Zombies running (${proto.toUpperCase()}). Share one of these with your LAN:`);
+  for (const list of Object.values(os.networkInterfaces()))
+    for (const i of list) if (i.family === 'IPv4' && !i.internal) console.log(`  ${proto}://${i.address}:${PORT}`);
+  console.log(`  Game: …/  Map editor: …/editor  Active map: ${activeId}`);
+});

@@ -1,0 +1,38 @@
+{
+  "weapons": {
+    "pistol": { "name": "Pistol", "damage": 18, "rate": 5, "pellets": 1, "spread": 0.01, "range": 60, "auto": false, "infinite": true, "startAmmo": 0, "maxAmmo": 0, "color": "#c0c0c0", "len": 0.45, "pitch": 260 },
+    "smg": { "name": "SMG", "damage": 11, "rate": 12, "pellets": 1, "spread": 0.035, "range": 45, "auto": true, "startAmmo": 120, "maxAmmo": 300, "color": "#7fd6ff", "len": 0.6, "pitch": 320 },
+    "shotgun": { "name": "Shotgun", "damage": 9, "rate": 1.2, "pellets": 8, "spread": 0.09, "range": 25, "auto": false, "startAmmo": 24, "maxAmmo": 60, "color": "#ffb04a", "len": 0.75, "pitch": 180 },
+    "rifle": { "name": "Rifle", "damage": 26, "rate": 7, "pellets": 1, "spread": 0.02, "range": 70, "auto": true, "startAmmo": 90, "maxAmmo": 240, "color": "#8affa0", "len": 0.8, "pitch": 300 },
+    "sniper": { "name": "Sniper", "damage": 120, "rate": 0.8, "pellets": 1, "spread": 0, "range": 140, "auto": false, "startAmmo": 10, "maxAmmo": 30, "color": "#ff5c7a", "len": 1, "pitch": 140 }
+  },
+  "zombies": {
+    "normal": { "hp": 1, "speed": 1, "damage": 8, "scale": 1, "score": 60, "dropMult": 1, "color": "#7aa35c" },
+    "fast": { "hp": 0.6, "speed": 1.7, "damage": 6, "scale": 0.85, "score": 90, "dropMult": 1.1, "color": "#c0d860" },
+    "tank": { "hp": 4.5, "speed": 0.6, "damage": 22, "scale": 1.45, "score": 250, "dropMult": 2.2, "color": "#6b4f8a" }
+  },
+  "pickups": {
+    "medkit": { "type": "health", "amount": 35, "color": "#ff4d6d", "label": "Medkit" },
+    "ammo_box": { "type": "ammo", "fraction": 0.5, "color": "#ffd166", "label": "Ammo" },
+    "smg": { "type": "weapon", "weapon": "smg", "ammo": 120, "color": "#7fd6ff", "label": "SMG" },
+    "shotgun": { "type": "weapon", "weapon": "shotgun", "ammo": 24, "color": "#ffb04a", "label": "Shotgun" },
+    "rifle": { "type": "weapon", "weapon": "rifle", "ammo": 90, "color": "#8affa0", "label": "Rifle" },
+    "sniper": { "type": "weapon", "weapon": "sniper", "ammo": 10, "color": "#ff5c7a", "label": "Sniper" },
+    "double_damage": { "type": "powerup", "mult": 2, "duration": 15, "color": "#ff6bff", "label": "Double damage" },
+    "nuke": { "type": "nuke", "color": "#fff3a0", "label": "NUKE!" }
+  },
+  "drops": {
+    "baseChance": 0.35,
+    "lifetime": 30,
+    "table": [
+      { "item": "ammo_box", "weight": 30 },
+      { "item": "medkit", "weight": 24 },
+      { "item": "shotgun", "weight": 12, "minWave": 1 },
+      { "item": "smg", "weight": 12, "minWave": 1 },
+      { "item": "rifle", "weight": 8, "minWave": 3 },
+      { "item": "sniper", "weight": 5, "minWave": 4 },
+      { "item": "double_damage", "weight": 8 },
+      { "item": "nuke", "weight": 2, "minWave": 3 }
+    ]
+  }
+}

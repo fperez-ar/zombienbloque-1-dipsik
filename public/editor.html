@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Block Zombies — Map editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f131a; color: #e8edf5; font: 13px/1.4 system-ui, sans-serif; user-select: none; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #top { position: absolute; top: 0; left: 0; right: 0; height: 46px; display: flex; gap: 8px; align-items: center; padding: 0 10px; background: rgba(16,21,30,.94); border-bottom: 1px solid #263041; z-index: 3; }
+  #top b { font-size: 14px; letter-spacing: .5px; color: #9fd0ff; }
+  input, select, button, textarea { font: inherit; color: #e8edf5; background: #1a2230; border: 1px solid #2c3a4f; border-radius: 5px; padding: 5px 8px; outline: 0; }
+  input:focus, select:focus, textarea:focus { border-color: #4b8fd6; }
+  button { cursor: pointer; background: #223049; }
+  button:hover { background: #2b3d5c; }
+  button.primary { background: #2f7d4f; border-color: #3d9b63; }
+  button.danger { background: #6a2530; border-color: #8d3040; }
+  #mname { width: 170px; } #msize { width: 80px; }
+  #status { margin-left: auto; opacity: .75; font-size: 12px; }
+  #left { position: absolute; left: 10px; top: 58px; display: flex; flex-direction: column; gap: 6px; z-index: 2; width: 92px; }
+  .tool { text-align: left; padding: 8px; }
+  .tool.on { background: #2f5f9b; border-color: #6ea8e0; }
+  .tool small { display: block; opacity: .6; font-size: 10px; }
+  #legend { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); box-sizing: border-box; z-index: 2; background: rgba(16,21,30,.85); border: 1px solid #263041; border-radius: 6px; padding: 8px 10px; font-size: 11px; opacity: .8; }
+  #insp { position: absolute; right: 10px; top: 58px; width: 258px; max-height: calc(100% - 80px); overflow: auto; background: rgba(16,21,30,.94); border: 1px solid #263041; border-radius: 8px; padding: 10px; z-index: 2; display: none; }
+  #insp h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: #9fd0ff; }
+  .row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .row label { width: 76px; opacity: .8; }
+  .row input, .row select { flex: 1; min-width: 0; }
+  .hintline { opacity: .6; font-size: 11px; margin-top: 8px; }
+  #toast { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(20,28,40,.95); border: 1px solid #35507a; padding: 8px 14px; border-radius: 6px; z-index: 5; opacity: 0; transition: opacity .2s; }
+  #modal { position: absolute; inset: 0; background: rgba(6,9,14,.72); z-index: 6; display: none; align-items: center; justify-content: center; }
+  #modal.open { display: flex; }
+  .panel { background: #121924; border: 1px solid #2a3a52; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.5); max-width: 92vw; max-height: 88vh; display: flex; flex-direction: column; }
+  .panel header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #223048; }
+  .panel header h2 { margin: 0; font-size: 15px; }
+  .panel .body { padding: 12px 14px; overflow: auto; }
+  .panel .foot { padding: 12px 14px; border-top: 1px solid #223048; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  .panel .foot .spacer { margin-right: auto; opacity: .7; font-size: 12px; }
+  #imp-wrap { position: relative; }
+  #imp { display: block; border-radius: 6px; cursor: crosshair; }
+  #imp-search { display: flex; gap: 8px; margin-bottom: 8px; }
+  #imp-search input { flex: 1; }
+  #geo { position: absolute; top: 46px; left: 0; right: 0; background: #16202e; border: 1px solid #2c3a4f; border-radius: 6px; z-index: 2; max-height: 220px; overflow: auto; }
+  #geo div { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid #1e2a3a; }
+  #geo div:hover { background: #223049; }
+  .items section { margin-bottom: 16px; }
+  .items h4 { margin: 0 0 6px; color: #9fd0ff; text-transform: uppercase; font-size: 11px; letter-spacing: .8px; }
+  .card { border: 1px solid #24314a; border-radius: 6px; padding: 8px; margin-bottom: 8px; background: #141d2a; }
+  .card .chead { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  .card .chead input { flex: 1; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .grid label { display: flex; flex-direction: column; font-size: 10px; opacity: .7; gap: 2px; }
+  .grid label input, .grid label select { width: 100%; }
+  .droprow { display: grid; grid-template-columns: 1fr 64px 64px 30px; gap: 6px; margin-bottom: 4px; }
+  table.maps { width: 100%; border-collapse: collapse; }
+  table.maps td { padding: 6px 8px; border-bottom: 1px solid #223048; }
+  table.maps tr.sel td { background: #1d2b3f; }
+  .active { color: #6bd68f; font-weight: 700; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="top">
+  <b>MAP EDITOR</b>
+  <input id="mname" placeholder="Map name">
+  <span style="opacity:.6">size</span><input id="msize" type="number" min="20" max="2000" step="10">
+  <button id="btn-osm">Import OSM…</button>
+  <button id="btn-items">Items &amp; drops…</button>
+  <button id="btn-maps">Maps…</button>
+  <button id="btn-undo" title="Ctrl+Z">Undo</button>
+  <button id="btn-redo" title="Ctrl+Shift+Z">Redo</button>
+  <button id="btn-save" class="primary">Save</button>
+  <button id="btn-play">▶ Play</button>
+  <span id="status"></span>
+</div>
+
+<div id="left">
+  <button class="tool on" data-tool="select">Select<small>V · drag to move</small></button>
+  <button class="tool" data-tool="block">Block<small>B · drag rect</small></button>
+  <button class="tool" data-tool="player">P. spawn<small>P</small></button>
+  <button class="tool" data-tool="zombie">Z. spawn<small>Z</small></button>
+  <button class="tool" data-tool="item">Item spawn<small>I</small></button>
+  <button class="tool" data-tool="erase">Erase<small>X · click</small></button>
+</div>
+
+<div id="legend">
+  drag: LMB select/move · RMB/middle/space: pan · wheel: zoom<br>
+  Ctrl+Z undo · Del remove · 1 m snap · Alt: no snap
+</div>
+
+<div id="insp"></div>
+<div id="toast"></div>
+
+<div id="modal">
+  <div class="panel" id="panel">
+    <header><h2 id="ptitle"></h2><span style="margin-left:auto"></span><button id="pclose">Close</button></header>
+    <div class="body" id="pbody"></div>
+    <div class="foot" id="pfoot"></div>
+  </div>
+</div>
+
+<script type="module" src="editor.js"></script>
+</body>
+</html>

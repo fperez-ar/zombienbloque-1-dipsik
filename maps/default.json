@@ -1,0 +1,586 @@
+{
+ "name": "Default city",
+ "size": 200,
+ "blocks": [
+  {
+   "x": -88,
+   "z": -88,
+   "w": 9,
+   "d": 9,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": -88,
+   "z": -66,
+   "w": 11,
+   "d": 10,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": -88,
+   "z": -22,
+   "w": 10,
+   "d": 12,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 3,
+   "solid": true
+  },
+  {
+   "x": -88,
+   "z": 0,
+   "w": 12,
+   "d": 7,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 0,
+   "solid": true
+  },
+  {
+   "x": -88,
+   "z": 44,
+   "w": 11,
+   "d": 11,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": -88,
+   "z": 66,
+   "w": 13,
+   "d": 10,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": -66,
+   "z": -88,
+   "w": 12,
+   "d": 12,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": -66,
+   "z": -44,
+   "w": 11,
+   "d": 8,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": -66,
+   "z": -22,
+   "w": 13,
+   "d": 9,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 3,
+   "solid": true
+  },
+  {
+   "x": -66,
+   "z": 22,
+   "w": 12,
+   "d": 9,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": -66,
+   "z": 44,
+   "w": 9,
+   "d": 8,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": -66,
+   "z": 88,
+   "w": 13,
+   "d": 12,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 3,
+   "solid": true
+  },
+  {
+   "x": -44,
+   "z": -66,
+   "w": 12,
+   "d": 10,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": -44,
+   "z": -44,
+   "w": 9,
+   "d": 11,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": -44,
+   "z": 0,
+   "w": 13,
+   "d": 7,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 0,
+   "solid": true
+  },
+  {
+   "x": -44,
+   "z": 22,
+   "w": 10,
+   "d": 12,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": -44,
+   "z": 66,
+   "w": 9,
+   "d": 10,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": -44,
+   "z": 88,
+   "w": 11,
+   "d": 9,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": -22,
+   "z": -88,
+   "w": 13,
+   "d": 12,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": -22,
+   "z": -66,
+   "w": 10,
+   "d": 7,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": -22,
+   "z": 44,
+   "w": 10,
+   "d": 8,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": -22,
+   "z": 66,
+   "w": 11,
+   "d": 7,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 0,
+   "z": -88,
+   "w": 11,
+   "d": 9,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 0,
+   "z": -44,
+   "w": 10,
+   "d": 11,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 0,
+   "z": 44,
+   "w": 10,
+   "d": 11,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 0,
+   "z": 88,
+   "w": 11,
+   "d": 9,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 22,
+   "z": -66,
+   "w": 11,
+   "d": 7,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 22,
+   "z": -44,
+   "w": 10,
+   "d": 8,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 22,
+   "z": 66,
+   "w": 10,
+   "d": 7,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 22,
+   "z": 88,
+   "w": 13,
+   "d": 12,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 44,
+   "z": -88,
+   "w": 11,
+   "d": 9,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 44,
+   "z": -66,
+   "w": 9,
+   "d": 10,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 44,
+   "z": -22,
+   "w": 10,
+   "d": 12,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 44,
+   "z": 0,
+   "w": 13,
+   "d": 7,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 0,
+   "solid": true
+  },
+  {
+   "x": 44,
+   "z": 44,
+   "w": 9,
+   "d": 11,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 44,
+   "z": 66,
+   "w": 12,
+   "d": 10,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 66,
+   "z": -88,
+   "w": 13,
+   "d": 12,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 3,
+   "solid": true
+  },
+  {
+   "x": 66,
+   "z": -44,
+   "w": 9,
+   "d": 8,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 66,
+   "z": -22,
+   "w": 12,
+   "d": 9,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 66,
+   "z": 22,
+   "w": 13,
+   "d": 9,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 3,
+   "solid": true
+  },
+  {
+   "x": 66,
+   "z": 44,
+   "w": 11,
+   "d": 8,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 66,
+   "z": 88,
+   "w": 12,
+   "d": 12,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  },
+  {
+   "x": 88,
+   "z": -66,
+   "w": 13,
+   "d": 10,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 1,
+   "solid": true
+  },
+  {
+   "x": 88,
+   "z": -44,
+   "w": 11,
+   "d": 11,
+   "h": 10,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 88,
+   "z": 0,
+   "w": 12,
+   "d": 7,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 0,
+   "solid": true
+  },
+  {
+   "x": 88,
+   "z": 22,
+   "w": 10,
+   "d": 12,
+   "h": 7.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 3,
+   "solid": true
+  },
+  {
+   "x": 88,
+   "z": 66,
+   "w": 11,
+   "d": 10,
+   "h": 12.5,
+   "rot": 0,
+   "kind": "building",
+   "c": 4,
+   "solid": true
+  },
+  {
+   "x": 88,
+   "z": 88,
+   "w": 9,
+   "d": 9,
+   "h": 5,
+   "rot": 0,
+   "kind": "building",
+   "c": 2,
+   "solid": true
+  }
+ ],
+ "playerSpawns": [
+  {
+   "x": 0,
+   "z": 0
+  },
+  {
+   "x": 4,
+   "z": 3
+  },
+  {
+   "x": -4,
+   "z": -2
+  }
+ ],
+ "zombieSpawns": [
+  {
+   "x": 0,
+   "z": -50
+  },
+  {
+   "x": 50,
+   "z": 0
+  },
+  {
+   "x": 0,
+   "z": 50
+  },
+  {
+   "x": -50,
+   "z": 0
+  },
+  {
+   "x": 35,
+   "z": 35
+  },
+  {
+   "x": -35,
+   "z": -35
+  }
+ ],
+ "itemSpawns": [
+  {
+   "x": 8,
+   "z": 8,
+   "item": "medkit"
+  },
+  {
+   "x": -9,
+   "z": 6,
+   "item": "ammo_box"
+  }
+ ]
+}
