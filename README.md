@@ -161,6 +161,9 @@ stats (`zombies.json`), pickup effects (`pickups.json`), the drop chance and the
 table (`drops.json`). Card names are the keys; rename a card and the drop table follows.
 **Save items/** writes the files and pushes the new balance to connected players.
 
+`adsTime` on a weapon sets the aim-down-sights time in seconds (default .15);
+heavier weapons zoom and settle slower. Switching weapons restarts the blend.
+
 A map can override parts of this config with optional `drops` and `waves`
 objects in its JSON.
 

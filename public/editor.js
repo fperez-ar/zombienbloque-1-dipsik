@@ -867,7 +867,7 @@ async function openItems() {
     });
     renderList(addPanel('Weapons', 460), IT.weapons, () => {
       let n = 1; while (IT.weapons['new_weapon' + n]) n++;
-      IT.weapons['new_weapon' + n] = { name: 'New weapon', damage: 20, rate: 5, pellets: 1, spread: .02, range: 50, auto: false, infinite: false, startAmmo: 60, maxAmmo: 180, color: '#cccccc', len: .6, pitch: 250 };
+      IT.weapons['new_weapon' + n] = { name: 'New weapon', damage: 20, rate: 5, pellets: 1, spread: .02, range: 50, auto: false, infinite: false, startAmmo: 60, maxAmmo: 180, adsTime: .2, color: '#cccccc', len: .6, pitch: 250 };
     });
   }
   renderAll();

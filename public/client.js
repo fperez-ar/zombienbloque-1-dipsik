@@ -574,7 +574,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 function selectWeapon(id) {
   if (id === me.cur) return;
-  me.cur = id; selectedAt = performance.now(); ws.send(JSON.stringify({ t: 'weapon', id }));
+  me.cur = id; selectedAt = performance.now(); adsBlend = 0; ws.send(JSON.stringify({ t: 'weapon', id }));
 }
 function cycleWeapon(dir) {
   const i = me.weapons.indexOf(me.cur);
@@ -713,7 +713,8 @@ function frame(now) {
   if (acc >= .05) { acc = 0; if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'state', p: [pos.x, pos.y, pos.z], yaw, pitch })); }
 
   recoil *= Math.pow(.001, dt);
-  adsBlend += ((ads ? 1 : 0) - adsBlend) * (1 - Math.exp(-16 * dt));
+  const adsTime = Math.max(.04, +items?.weapons?.[me.cur]?.adsTime || .15);
+  adsBlend = Math.max(0, Math.min(1, adsBlend + (ads ? 1 / adsTime : -1 / (adsTime * .7)) * dt));
   const fovNow = settings.fov * (1 - .32 * adsBlend);
   if (Math.abs(camera.fov - fovNow) > .01) { camera.fov = fovNow; camera.updateProjectionMatrix(); }
   camera.position.set(pos.x, pos.y + (me.alive ? 1.6 : .4), pos.z);

@@ -1,7 +1,7 @@
 {
   "pistol": {
     "auto": false,
-
+    "adsTime": 0.15,
     "color": "#c0c0c0",
     "damage": 18,
     "infinite": true,
@@ -17,7 +17,7 @@
   },
   "rifle": {
     "auto": true,
-
+    "adsTime": 0.22,
     "color": "#8affa0",
     "damage": 26,
     "len": 0.8,
@@ -32,7 +32,7 @@
   },
   "rocket": {
     "auto": true,
-
+    "adsTime": 0.45,
     "color": "#ff7a3d",
     "damage": 150,
     "len": 1.05,
@@ -50,7 +50,7 @@
   },
   "shotgun": {
     "auto": false,
-
+    "adsTime": 0.26,
     "color": "#ffb04a",
     "damage": 9,
     "len": 0.75,
@@ -65,7 +65,7 @@
   },
   "smg": {
     "auto": true,
-
+    "adsTime": 0.16,
     "color": "#7fd6ff",
     "damage": 11,
     "len": 0.6,
@@ -80,7 +80,7 @@
   },
   "sniper": {
     "auto": false,
-
+    "adsTime": 0.38,
     "color": "#ff5c7a",
     "damage": 120,
     "len": 1,
