@@ -650,7 +650,7 @@ function openModal(title, body, foot) {
   $('pfoot').innerHTML = foot || '';
   modal.classList.add('open');
 }
-function closeModal() { if (impAbort) { impAbort.abort(); impAbort = null; } modal.classList.remove('open'); if (imp.raf) { cancelAnimationFrame(imp.raf); imp.raf = 0; } }
+function closeModal() { if (impAbort) { impAbort.abort(); impAbort = null; } modal.classList.remove('open', 'multi'); if (imp.raf) { cancelAnimationFrame(imp.raf); imp.raf = 0; } }
 $('pclose').onclick = closeModal;
 modal.addEventListener('click', e => { if (e.target.dataset.close !== undefined || e.target === modal) closeModal(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
@@ -742,26 +742,24 @@ $('btn-items').onclick = openItems;
 async function openItems() {
   try { S.items = await api('/api/items'); } catch (e) { return toast('Cannot load items: ' + e.message); }
   const IT = JSON.parse(JSON.stringify(S.items));
-  const body = $('pbody');
-  openModal('Items & drops (items.json)', '<div id="itroot"></div>',
-    `<span class="spacer" id="itstatus"></span><button data-close>Cancel</button><button id="itsave" class="primary">Save items.json</button>`);
-  const root = $('itroot');
-  root.className = 'items';
-  body.onclick = null;
+  modal.classList.add('open', 'multi');
+  $('pbody').onclick = null;
+  $('multi-title').textContent = 'Items & drops (items.json)';
+  $('multi-foot').innerHTML = `<span id="itstatus" style="margin-right:10px;opacity:.7;font-size:12px"></span>
+    <button id="multi-close">Close</button><button id="multi-save" class="primary">Save items.json</button>`;
+  const root = $('multi-panels');
+  $('multi-close').onclick = closeModal;
 
-  function sec(title, obj, addFn, delFn) {
-    const s = document.createElement('section');
-    s.innerHTML = `<h4>${title}</h4>`;
-    if (obj) {
-      for (const key of Object.keys(obj)) s.appendChild(card(key, obj, () => { delFn(key); secRedraw(); }));
-    }
-    const add = document.createElement('button');
-    add.textContent = '+ add ' + title.replace(/s$/, '');
-    add.onclick = () => { addFn(); secRedraw(); };
-    s.appendChild(add);
-    return s;
+  function addPanel(title, width) {
+    const p = document.createElement('div');
+    p.className = 'panel';
+    p.style.width = width + 'px';
+    p.innerHTML = `<header><h2>${title}</h2></header><div class="body"></div>`;
+    root.appendChild(p);
+    return p.querySelector('.body');
   }
-  function card(key, items, onDel) {
+
+  function card(items, key, delFn) {
     const d = document.createElement('div');
     d.className = 'card';
     const head = document.createElement('div');
@@ -775,11 +773,11 @@ async function openItems() {
       items[nk] = items[key];
       delete items[key];
       IT.drops.table.forEach(r => { if (r.item === key) r.item = nk; });
-      secRedraw();
+      renderAll();
     };
     const del = document.createElement('button');
     del.className = 'danger'; del.textContent = '✕';
-    del.onclick = onDel;
+    del.onclick = () => { delFn(key); renderAll(); };
     head.append(nameInp, del);
     d.appendChild(head);
     const obj = items[key];
@@ -791,6 +789,23 @@ async function openItems() {
       let inp;
       if (typeof obj[k] === 'boolean') { inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = obj[k]; }
       else if (typeof obj[k] === 'number') { inp = document.createElement('input'); inp.type = 'number'; inp.step = 'any'; inp.value = obj[k]; }
+      else if (k === 'target') {
+        inp = document.createElement('select');
+        for (const zk of Object.keys(IT.zombies)) {
+          const o = document.createElement('option');
+          o.value = zk; o.textContent = zk; o.selected = obj[k] === zk;
+          inp.appendChild(o);
+        }
+      }
+      else if (k === 'weapon') {
+        inp = document.createElement('select');
+        for (const wk of Object.keys(IT.weapons)) {
+          const o = document.createElement('option');
+          o.value = wk; o.textContent = wk; o.selected = obj[k] === wk;
+          inp.appendChild(o);
+        }
+        inp.onchange = () => obj[k] = inp.value;
+      }
       else if (k === 'color' || /colou?r$/i.test(k) || k === 'mane' || k === 'wing' || k === 'beak') { inp = document.createElement('input'); inp.type = 'color'; inp.value = obj[k]; }
       else { inp = document.createElement('input'); inp.value = obj[k]; }
       inp.oninput = () => {
@@ -803,15 +818,12 @@ async function openItems() {
     d.appendChild(grid);
     return d;
   }
-  function secRedraw() { root.innerHTML = ''; render(); }
 
-  function render() {
-    // drops
-    const ds = document.createElement('section');
-    ds.innerHTML = `<h4>Drops</h4>
-      <div class="grid"><label>baseChance<input id="dc" type="number" step=".01" value="${IT.drops.baseChance}"></label>
-      <label>lifetime (s)<input id="dl" type="number" value="${IT.drops.lifetime}"></label></div><div id="drows" style="margin-top:8px"></div>`;
-    const drows = ds.querySelector('#drows');
+  function renderDrops(body) {
+    body.innerHTML = `<div class="grid"><label>baseChance<input id="dc" type="number" step=".01" value="${IT.drops.baseChance}"></label>
+      <label>lifetime (s)<input id="dl" type="number" value="${IT.drops.lifetime}"></label></div>
+      <div id="drows" style="margin-top:10px"></div>`;
+    const drows = body.querySelector('#drows');
     IT.drops.table.forEach((row, i) => {
       const r = document.createElement('div');
       r.className = 'droprow';
@@ -823,32 +835,44 @@ async function openItems() {
       sel.onchange = () => row.item = sel.value;
       w.oninput = () => row.weight = +w.value;
       mw.oninput = () => row.minWave = +mw.value;
-      del.onclick = () => { IT.drops.table.splice(i, 1); secRedraw(); };
+      del.onclick = () => { IT.drops.table.splice(i, 1); renderAll(); };
       drows.appendChild(r);
     });
     const add = document.createElement('button');
     add.textContent = '+ drop row';
-    add.onclick = () => { IT.drops.table.push({ item: Object.keys(IT.pickups)[0], weight: 5 }); secRedraw(); };
+    add.onclick = () => { IT.drops.table.push({ item: Object.keys(IT.pickups)[0], weight: 5 }); renderAll(); };
     drows.appendChild(add);
-    ds.querySelector('#dc').oninput = e => IT.drops.baseChance = +e.target.value;
-    ds.querySelector('#dl').oninput = e => IT.drops.lifetime = +e.target.value;
-    root.appendChild(ds);
+    body.querySelector('#dc').oninput = e => IT.drops.baseChance = +e.target.value;
+    body.querySelector('#dl').oninput = e => IT.drops.lifetime = +e.target.value;
+  }
 
-    root.appendChild(sec('Pickups', IT.pickups, () => {
+  function renderList(body, items, addFn) {
+    for (const key of Object.keys(items)) body.appendChild(card(items, key, k => delete items[k]));
+    const add = document.createElement('button');
+    add.textContent = '+ new';
+    add.onclick = () => { addFn(); renderAll(); };
+    body.appendChild(add);
+  }
+
+  function renderAll() {
+    root.innerHTML = '';
+    renderDrops(addPanel('Drops', 300));
+    renderList(addPanel('Pickups', 360), IT.pickups, () => {
       let n = 1; while (IT.pickups['new_item' + n]) n++;
       IT.pickups['new_item' + n] = { type: 'health', amount: 25, color: '#ffaa33', label: 'New item' };
-    }, k => delete IT.pickups[k]));
-    root.appendChild(sec('Weapons', IT.weapons, () => {
-      let n = 1; while (IT.weapons['new_weapon' + n]) n++;
-      IT.weapons['new_weapon' + n] = { name: 'New weapon', damage: 20, rate: 5, pellets: 1, spread: .02, range: 50, auto: false, infinite: false, startAmmo: 60, maxAmmo: 180, color: '#cccccc', len: .6, pitch: 250 };
-    }, k => delete IT.weapons[k]));
-    root.appendChild(sec('Zombies', IT.zombies, () => {
+    });
+    renderList(addPanel('Zombies', 400), IT.zombies, () => {
       let n = 1; while (IT.zombies['new_zombie' + n]) n++;
       IT.zombies['new_zombie' + n] = { hp: 1, speed: 1, damage: 8, scale: 1, score: 60, dropMult: 1, color: '#7aa35c', minWave: 1, weight: 0.05, weightPerWave: 0.02, maxWeight: 0.2 };
-    }, k => delete IT.zombies[k]));
+    });
+    renderList(addPanel('Weapons', 460), IT.weapons, () => {
+      let n = 1; while (IT.weapons['new_weapon' + n]) n++;
+      IT.weapons['new_weapon' + n] = { name: 'New weapon', damage: 20, rate: 5, pellets: 1, spread: .02, range: 50, auto: false, infinite: false, startAmmo: 60, maxAmmo: 180, color: '#cccccc', len: .6, pitch: 250 };
+    });
   }
-  render();
-  $('itsave').onclick = async () => {
+  renderAll();
+
+  $('multi-save').onclick = async () => {
     try {
       await api('/api/items', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(IT) });
       S.items = IT;
