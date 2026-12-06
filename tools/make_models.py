@@ -203,15 +203,50 @@ def nuke():
         box((x, y, -.06), (abs(math.cos(ang)) * .12 + .012, abs(math.sin(ang)) * .12 + .012, .18), K,
             (0, 0, ang))
 
+def rocket_launcher(accent):
+    A = ACC(accent)
+    cyl((0, .02, .03), .085, .92, METAL())
+    cyl((0, .47, .03), .105, .10, DARK())
+    cyl((0, .53, .03), .11, .02, A)
+    cyl((0, -.40, .03), .10, .12, DARK())
+    cyl((0, -.47, .03), .115, .04, A)
+    cone((0, -.58, .03), .10, .16, DARK(), rot=(math.pi / 2, 0, 0))
+    box((0, -.02, .155), (.05, .30, .05), DARK())
+    cyl((0, .19, .175), .045, .16, DARK())
+    cyl((0, .27, .175), .05, .02, A)
+    cyl((0, .11, .175), .05, .02, A)
+    cyl((0, .28, .175), .038, .006, GLASS())
+    box((0, -.18, -.115), (.05, .07, .18), GRIP(), (-0.18, 0, 0))
+    box((0, -.10, -.06), (.04, .10, .012), DARK())
+    box((0, .16, -.12), (.045, .06, .14), GRIP(), (0.15, 0, 0))
+    box((0, -.47, -.06), (.06, .18, .12), DARK())
+    box((0, -.56, -.09), (.05, .06, .22), GRIP())
+    box((.088, .02, .03), (.006, .40, .05), A)
+    box((-.088, .02, .03), (.006, .40, .05), A)
+
+def rocket_proj(accent):
+    A = ACC(accent)
+    cyl((0, .02, 0), .05, .42, LIGHT())
+    cyl((0, .24, 0), .052, .08, A)
+    cone((0, .39, 0), .05, .22, A, rot=(-math.pi / 2, 0, 0))
+    cyl((0, -.24, 0), .045, .12, DARK())
+    cone((0, -.33, 0), .035, .06, DARK(), rot=(math.pi / 2, 0, 0))
+    box((.09, -.26, 0), (.12, .16, .02), A)
+    box((-.09, -.26, 0), (.12, .16, .02), A)
+    box((0, -.26, .09), (.02, .16, .12), A)
+    box((0, -.26, -.09), (.02, .16, .12), A)
+
 WEAPONS = {
     'pistol': (pistol, '#c0c0c0'),
     'smg': (smg, '#7fd6ff'),
     'shotgun': (shotgun, '#ffb04a'),
     'rifle': (rifle, '#8affa0'),
     'sniper': (sniper, '#ff5c7a'),
+    'rocket': (rocket_launcher, '#ff7a3d'),
 }
 for name, (fn, accent) in WEAPONS.items():
     clear(); fn(accent); finish(name)
+clear(); rocket_proj('#ff7a3d'); finish('rocket_proj')
 for name, fn in {'medkit': medkit, 'ammo_box': ammo_box, 'double_damage': double_damage, 'nuke': nuke}.items():
     clear(); fn(); finish(name)
 

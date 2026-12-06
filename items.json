@@ -32,8 +32,29 @@
         "weight": 5
       },
       {
+        "item": "rocket",
+        "minWave": 2,
+        "weight": 6
+      },
+      {
         "item": "double_damage",
         "weight": 8
+      },
+      {
+        "item": "invulnerability",
+        "weight": 4
+      },
+      {
+        "item": "bullet_time",
+        "weight": 4
+      },
+      {
+        "item": "moon_gravity",
+        "weight": 4
+      },
+      {
+        "item": "wave_modifier",
+        "weight": 4
       },
       {
         "item": "nuke",
@@ -106,6 +127,13 @@
       "type": "weapon",
       "weapon": "rifle"
     },
+    "rocket": {
+      "ammo": 3,
+      "color": "#ff7a3d",
+      "label": "Rocket launcher",
+      "type": "weapon",
+      "weapon": "rocket"
+    },
     "shotgun": {
       "ammo": 24,
       "color": "#ffb04a",
@@ -157,6 +185,23 @@
       "rate": 7,
       "spread": 0.02,
       "startAmmo": 90
+    },
+    "rocket": {
+      "auto": true,
+      "color": "#ff7a3d",
+      "damage": 150,
+      "len": 1.05,
+      "maxAmmo": 12,
+      "name": "Rocket launcher",
+      "pellets": 1,
+      "pitch": 110,
+      "projectile": true,
+      "projectileSpeed": 22,
+      "radius": 5.5,
+      "range": 200,
+      "rate": 0.7,
+      "spread": 0,
+      "startAmmo": 3
     },
     "shotgun": {
       "auto": false,

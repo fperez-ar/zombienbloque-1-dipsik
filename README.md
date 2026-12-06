@@ -164,10 +164,34 @@ writes the file and pushes the new balance to connected players.
 A map can override parts of this file with optional `drops` and `waves`
 objects in its JSON.
 
+Powerups are global: a pickup starts one shared timer or queues one shared
+modifier for every player. `effect` selects the behavior: `double_damage`,
+`invulnerability`, `bullet_time` (slows zombies), `moon_gravity` (lower player
+gravity) and `next_wave` (multiplies the spawn weight of the `target` zombie type
+by `mult` for the next wave; edit `target` in the items editor dropdown).
+
+### Projectile weapons
+
+A weapon with `"projectile": true` fires a slow rocket instead of a hitscan
+shot. The rocket explodes when it hits a block, the ground, the arena wall or
+an enemy, and damages every zombie inside `radius` with linear falloff. Fields:
+
+| field | meaning |
+| --- | --- |
+| `projectileSpeed` | rocket speed, meters/second |
+| `damage` | damage at the center of the blast |
+| `radius` | blast radius, meters |
+| `rate` | shots per second (low firing cadence) |
+| `projectileLife` | optional lifetime cap, seconds (default 8) |
+| `startAmmo`, `maxAmmo` | ammo carried and ammo cap |
+
+Rockets only damage enemies. `rocket` is the built-in example.
+
 ## Models
 
 Each weapon and pickup is a low-poly GLB in `public/models/`: pistol, smg,
-shotgun, rifle, sniper, medkit, ammo_box, double_damage, nuke. They are built by
+shotgun, rifle, sniper, rocket, medkit, ammo_box, double_damage, nuke. The
+flying rocket uses `rocket_proj.glb`. They are built by
 `tools/make_models.py`, a Blender script (barrel points +Y in Blender = -Z in
 the game, origin at model center, 12-352 tris each). Run it inside Blender to
 rebuild the files, or replace a `.glb` with your own export using the same name,

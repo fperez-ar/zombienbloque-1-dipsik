@@ -38,7 +38,7 @@ addEventListener('resize', () => {
 const lambert = c => new THREE.MeshLambertMaterial({ color: c });
 
 // ---------- low-poly models ----------
-const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'medkit', 'ammo_box', 'double_damage', 'nuke'];
+const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket', 'rocket_proj', 'medkit', 'ammo_box', 'double_damage', 'invulnerability', 'bullet_time', 'moon_gravity', 'wave_modifier', 'nuke'];
 const assets = {};
 const matCache = new Map();
 function gameMat(src) {
@@ -345,11 +345,26 @@ function onSnap(m) {
     }
   }
   for (const [id, e] of pickups) if (!kseen.has(id)) { scene.remove(e.mesh); pickups.delete(id); }
+  if (Array.isArray(m.r)) {
+    const rseen = new Set();
+    for (const [id, x, y, z, vx, vy, vz] of m.r) {
+      rseen.add(id);
+      let e = rockets.get(id);
+      if (!e) {
+        const mesh = makeRocketMesh();
+        mesh.position.set(x, y, z); scene.add(mesh);
+        e = { mesh, tx: x, ty: y, tz: z, dir: null }; rockets.set(id, e);
+      }
+      e.tx = x; e.ty = y; e.tz = z;
+      if (vx || vy || vz) e.dir = new THREE.Vector3(vx, vy, vz).normalize();
+    }
+    for (const [id, e] of rockets) if (!rseen.has(id)) { scene.remove(e.mesh); rockets.delete(id); }
+  }
   updateScoreboard();
 }
 
 // ---------- effects ----------
-const bursts = [], tracers = [];
+const bursts = [], tracers = [], booms = [];
 function burst(pos, color) {
   for (let i = 0; i < 8; i++) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(.18, .18, .18), lambert(color));
@@ -362,6 +377,18 @@ function addTracer(from, to) {
   const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
   const mat = new THREE.LineBasicMaterial({ color: 0xfff3a0, transparent: true });
   const line = new THREE.Line(geo, mat); scene.add(line); tracers.push({ line, life: .08 });
+}
+const NEG_Z = new THREE.Vector3(0, 0, -1);
+function makeRocketMesh() {
+  return assets.rocket_proj ? assets.rocket_proj.clone(true)
+    : new THREE.Mesh(new THREE.BoxGeometry(.14, .14, .7), lambert('#ff7a3d'));
+}
+function explodeFx(x, y, z, radius, color) {
+  burst(new THREE.Vector3(x, y, z), color);
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .55, depthWrite: false }));
+  m.position.set(x, y, z); m.scale.setScalar(radius * .2); scene.add(m);
+  booms.push({ m, radius, life: .35, max: .35 });
 }
 let actx;
 function beep(freq, dur, type = 'square', vol = .06) {
@@ -649,6 +676,19 @@ function frame(now) {
     e.mesh.position.y = terrainHeight(e.mesh.position.x, e.mesh.position.z) + .9;
     e.mesh.rotation.y = t * 2; e.holder.position.y = Math.sin(t * 3) * .15;
   }
+  for (const e of rockets.values()) {
+    e.mesh.position.x += (e.tx - e.mesh.position.x) * k;
+    e.mesh.position.y += (e.ty - e.mesh.position.y) * k;
+    e.mesh.position.z += (e.tz - e.mesh.position.z) * k;
+    if (e.dir) e.mesh.quaternion.setFromUnitVectors(NEG_Z, e.dir);
+  }
+  for (let i = booms.length - 1; i >= 0; i--) {
+    const b = booms[i]; b.life -= dt;
+    const f = 1 - Math.max(0, b.life) / b.max;
+    b.m.scale.setScalar(b.radius * (.2 + .8 * f));
+    b.m.material.opacity = .55 * (1 - f);
+    if (b.life <= 0) { scene.remove(b.m); b.m.geometry.dispose(); b.m.material.dispose(); booms.splice(i, 1); }
+  }
   for (let i = bursts.length - 1; i >= 0; i--) {
     const b = bursts[i]; b.life -= dt; b.v.y -= 15 * dt; b.m.position.addScaledVector(b.v, dt);
     if (b.life <= 0) { scene.remove(b.m); bursts.splice(i, 1); }
@@ -715,11 +755,12 @@ function onMessage(m) {
       $('vig').style.boxShadow = 'inset 0 0 160px 40px rgba(255,0,30,.7)';
       setTimeout(() => { $('vig').style.boxShadow = 'inset 0 0 160px 40px rgba(255,0,30,0)'; }, 150);
       rumble(.8, .8, 150); beep(70, .15, 'sawtooth', .08); break;
+    case 'boom': explodeFx(m.x, m.y, m.z, m.r, m.color); beep(80, .25, 'sawtooth', .09); break;
     case 'fx': {
       const w = items.weapons[m.w];
       const mine = m.id === myId;
       const from = mine ? camera.localToWorld(new THREE.Vector3(settings.leftHand ? -.25 : .25, -.2, -.7)) : new THREE.Vector3(...m.from);
-      for (const to of m.to) addTracer(from, new THREE.Vector3(...to));
+      for (const to of m.to || []) addTracer(from, new THREE.Vector3(...to));
       beep(w?.pitch ?? 250, .09, 'square', mine ? .07 : .025);
       break;
     }
@@ -821,4 +862,4 @@ $('name').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 addEventListener('gamepadconnected', e => { $('status').textContent = `Gamepad detected: ${e.gamepad.id}`; });
 requestAnimationFrame(frame);
 /* debug hook (opt-in via ?debug) */
-if (location.search.includes('debug')) window.__game = { get obstacles() { return obstacles; }, set obstacles(v) { obstacles = v; }, worldGroup, buildWorld, collide, pos, arena: () => arena, gunMesh, assets, pickupProp, heldGun, pickups, players, camera, scene, me, updateViewmodel, renderer, terrainHeight, get terrain() { return terrain; } };
+if (location.search.includes('debug')) window.__game = { get obstacles() { return obstacles; }, set obstacles(v) { obstacles = v; }, worldGroup, buildWorld, collide, pos, arena: () => arena, gunMesh, assets, pickupProp, heldGun, pickups, players, rockets, camera, scene, me, updateViewmodel, renderer, terrainHeight, get terrain() { return terrain; } };

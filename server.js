@@ -568,7 +568,18 @@ function shoot(p, m) {
   const yaw = num(m.yaw, p.yaw), pitch = Math.max(-1.55, Math.min(1.55, num(m.pitch, p.pitch)));
   const o = [p.pos[0], p.pos[1] + 1.6, p.pos[2]];
   const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
-  const mult = now < p.dmgUntil ? p.dmgMult : 1;
+  const mult = now < gfx.dmgUntil ? gfx.dmgMult : 1;
+  if (w.projectile) {
+    const speed = num(w.projectileSpeed, 22);
+    rockets.push({
+      id: nextId++, owner: p.id, x: o[0] + fwd[0] * 0.7, y: o[1] + fwd[1] * 0.7, z: o[2] + fwd[2] * 0.7,
+      vx: fwd[0] * speed, vy: fwd[1] * speed, vz: fwd[2] * speed,
+      damage: w.damage * mult, radius: num(w.radius, 5.5), color: w.color || '#ff7a3d',
+      life: num(w.projectileLife, 8)
+    });
+    broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
+    return;
+  }
   const ends = []; let anyHit = false, anyHead = false, anyKill = false;
   const damage = new Map();
 
@@ -613,9 +624,81 @@ function shoot(p, m) {
   if (anyHit) send(p, { t: 'hit', head: anyHead, kill: anyKill });
 }
 
-function hurt(p, dmg) {
-  if (!p.alive) return;
+function rocketSegmentHit(ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 1e-6) return null;
+  const d = [dx / dist, dy / dist, dz / dist], o = [ax, ay, az];
+  let best = dist, hit = false;
+  for (const b of obstacles) {
+    if (b.solid === false) continue;
+    const t = blockRay(b, o, d);
+    if (t >= 0 && t < best) { best = t; hit = true; }
+  }
+  for (const z of zombies.values()) {
+    const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
+    const zy = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+    let t;
+    if (cfg.fly) {
+      const hw = 0.5 * s, hh = 0.3 * s;
+      t = rayBox(o, d, [z.x - hw, zy - hh, z.z - hw], [z.x + hw, zy + hh, z.z + hw]);
+    } else {
+      const hw = num(cfg.hitWidth, 0.35) * s, hd = num(cfg.hitDepth, 0.35) * s;
+      const top = num(cfg.hitHeight, 1.9) * s;
+      t = rayBox(o, d, [z.x - hw, zy, z.z - hd], [z.x + hw, zy + top, z.z + hd]);
+    }
+    if (t >= 0 && t < best) { best = t; hit = true; }
+  }
+  const steps = Math.max(1, Math.ceil(dist / 0.5));
+  for (let i = 1; i <= steps; i++) {
+    const f = i / steps;
+    const x = ax + dx * f, y = ay + dy * f, z = az + dz * f;
+    if (Math.abs(x) >= arena || Math.abs(z) >= arena || y <= heightAt(map.terrain, x, z)) {
+      const t = dist * f;
+      if (t < best) { best = t; hit = true; }
+      break;
+    }
+  }
+  return hit ? [ax + d[0] * best, ay + d[1] * best, az + d[2] * best] : null;
+}
+
+function explodeRocket(r, at) {
+  const R = Math.max(0.5, r.radius);
+  const owner = players.get(r.owner) || null;
+  let anyHit = false, anyKill = false;
+  for (const z of [...zombies.values()]) {
+    const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
+    const zy = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+    const d = Math.hypot(z.x - at[0], zy + 0.9 * s - at[1], z.z - at[2]);
+    if (d >= R) continue;
+    const dmg = r.damage * (1 - d / R);
+    if (dmg <= 0) continue;
+    z.hp -= dmg; anyHit = true;
+    if (z.hp <= 0) { killZombie(z, owner, false); anyKill = true; }
+  }
+  broadcast({ t: 'boom', id: r.id, x: r2(at[0]), y: r2(at[1]), z: r2(at[2]), r: R, color: r.color });
+  if (owner && (anyHit || anyKill)) send(owner, { t: 'hit', head: false, kill: anyKill });
+}
+
+function stepRockets() {
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    r.life -= DT;
+    const nx = r.x + r.vx * DT, ny = r.y + r.vy * DT, nz = r.z + r.vz * DT;
+    const at = rocketSegmentHit(r.x, r.y, r.z, nx, ny, nz);
+    if (at || r.life <= 0) {
+      explodeRocket(r, at || [nx, ny, nz]);
+      rockets.splice(i, 1);
+      continue;
+    }
+    r.x = nx; r.y = ny; r.z = nz;
+  }
+}
+
+function hurt(p, dmg, attacker) {
+  if (!p.alive || Date.now() < gfx.invUntil) return;
   p.hp -= dmg;
+  if (attacker) log('info', `${attacker} has attacked player ${p.name} (${dmg} dmg, hp ${Math.max(0, Math.round(p.hp))})`);
   send(p, { t: 'hurt' });
   if (p.hp <= 0) {
     p.hp = 0; p.alive = false;
@@ -724,9 +807,18 @@ function tick() {
     }
   }
 
+  stepRockets();
+
   const snap = JSON.stringify({
     t: 'snap',
     w: { n: game.n, state: game.state, timer: Math.ceil(game.timer), left: game.toSpawn + zombies.size, map: map.name },
+    g: {
+      d: Math.max(0, Math.ceil((gfx.dmgUntil - now) / 1000)),
+      i: Math.max(0, Math.ceil((gfx.invUntil - now) / 1000)),
+      b: Math.max(0, Math.ceil((gfx.slowUntil - now) / 1000)),
+      m: Math.max(0, Math.ceil((gfx.moonUntil - now) / 1000)),
+      nw: gfx.nextWaveMod, wm: gfx.waveMod
+    },
     p: [...players.values()].map(p => [p.id, p.name, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), r2(p.pitch), p.alive ? 1 : 0, p.cur, p.score, p.kills]),
     z: [...zombies.values()].map(z => {
       const a = [z.id, z.type, r2(z.x), r2(z.z), r2(z.r), Math.round(z.hp), Math.round(z.maxHp)];
@@ -734,13 +826,14 @@ function tick() {
       a.push(z.mode || '');
       return a;
     }),
-    k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)])
+    k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)]),
+    r: rockets.map(r => [r.id, r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz)])
   });
   for (const p of players.values()) {
     if (p.ws.readyState !== 1) continue;
     p.ws.send(snap);
     const order = Object.keys(items.weapons).filter(w => p.weapons[w]);
-    send(p, { t: 'me', hp: Math.round(p.hp), alive: p.alive, weapons: order, ammo: p.ammo, cur: p.cur, dmg: Math.max(0, Math.ceil((p.dmgUntil - now) / 1000)) });
+    send(p, { t: 'me', hp: Math.round(p.hp), alive: p.alive, weapons: order, ammo: p.ammo, cur: p.cur });
   }
 }
 setInterval(tick, 1000 / TICK);
