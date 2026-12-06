@@ -686,9 +686,11 @@ function onMessage(m) {
       arena = m.arena; obstacles = m.obstacles; terrain = m.map?.terrain || null; buildWorld(obstacles);
       mapName = m.map?.name || '';
       if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = terrainHeight(pos.x, pos.z); vy = 0; }
+      break;
+    case 'snap': onSnap(m); break;
     case 'me': {
       const wasAlive = me.alive;
-      Object.assign(me, { hp: m.hp, alive: m.alive, weapons: m.weapons, ammo: m.ammo, dmg: m.dmg });
+      Object.assign(me, { hp: m.hp, alive: m.alive, weapons: m.weapons, ammo: m.ammo });
       if (m.cur !== me.cur && performance.now() - selectedAt > 400) me.cur = m.cur;
       if (!wasAlive && m.alive) { pos.x = spawnPos.x; pos.z = spawnPos.z; pos.y = 0; }
       break;
