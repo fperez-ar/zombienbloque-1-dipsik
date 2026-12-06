@@ -536,7 +536,14 @@ function applyPowerup(def, key) {
       toast(`Next wave: ${waveModText(gfx.nextWaveMod)}`);
       return;
     }
-    default: gfx.dmgUntil = Math.max(gfx.dmgUntil, until); gfx.dmgMult = num(def.mult, 2);
+    case 'double_damage':
+      gfx.dmgUntil = Math.max(gfx.dmgUntil, until);
+      gfx.dmgMult = num(def.mult, 2);
+      break;
+    default:
+      console.warn(`powerup ${key}: unknown effect "${def.effect}"`);
+      toast(`${def.label || key}: unknown effect`);
+      return;
   }
   toast(def.label || key);
 }
