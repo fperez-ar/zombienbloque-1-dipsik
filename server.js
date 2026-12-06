@@ -9,6 +9,11 @@ const { buildTerrain, heightAt } = require('./terrain');
 const { buildAccurateBuildings } = require('./blosm');
 
 const PORT = +process.env.PORT || 3000;
+const LOG_LEVEL = (process.env.LOG_LEVEL || 'info').toLowerCase();
+const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
+const LOG_AT = LEVELS[LOG_LEVEL] ?? LEVELS.info;
+function log(level, ...args) { if (LEVELS[level] >= LOG_AT) console[level === 'debug' ? 'log' : level](...args); }
+if (!(LOG_LEVEL in LEVELS)) log('warn', `unknown LOG_LEVEL "${LOG_LEVEL}", using info`);
 const TICK = 20, DT = 1 / TICK;
 const MAX_ZOMBIES = 30;
 const PUBLIC = path.join(__dirname, 'public');
@@ -24,9 +29,9 @@ let items = JSON.parse(fs.readFileSync(ITEMS_PATH, 'utf8'));
 fs.watchFile(ITEMS_PATH, { interval: 1000 }, () => {
   try {
     items = JSON.parse(fs.readFileSync(ITEMS_PATH, 'utf8'));
-    console.log('items.json reloaded');
+    log('info', 'items.json reloaded');
     broadcast({ t: 'items', items });
-  } catch (e) { console.log('items.json NOT reloaded:', e.message); }
+  } catch (e) { log('error', 'items.json NOT reloaded:', e.message); }
 });
 
 /* ---------------- maps ---------------- */
@@ -104,7 +109,7 @@ function readMap(id) {
   if (!/^[a-z0-9_-]{1,60}$/i.test(id)) return null;
   const f = path.join(MAPS_DIR, id + '.json');
   if (!fs.existsSync(f)) return null;
-  try { return sanitizeMap(JSON.parse(fs.readFileSync(f, 'utf8')), id); } catch (e) { console.log('bad map', id, e.message); return null; }
+  try { return sanitizeMap(JSON.parse(fs.readFileSync(f, 'utf8')), id); } catch (e) { log('error', 'bad map', id, e.message); return null; }
 }
 function saveMap(id, m) {
   if (!/^[a-z0-9_-]{1,60}$/i.test(id)) throw new Error('invalid map id');
@@ -233,7 +238,7 @@ async function withTerrain(map, { lat, lon, size }) {
     }
     map.stats = { ...(map.stats || {}), elevation: [terrain.min, terrain.max] };
   } catch (e) {
-    console.warn('[terrain] unavailable:', e.message);
+    log('warn', '[terrain] unavailable:', e.message);
   }
 }
 

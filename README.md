@@ -10,6 +10,8 @@ editor that builds playable levels from real OpenStreetMap data.
 
 Server listens on port 3000 by default (`PORT=3111 npm start` to change).
 
+Logging is controlled by `LOG_LEVEL` (`debug|info|warn|error|silent`, default `info`). Zombie attacks on players are logged at `info`, e.g. `LOG_LEVEL=debug npm start`.
+
 - Game:    http://localhost:3000/
 - Editor:  http://localhost:3000/editor
 
