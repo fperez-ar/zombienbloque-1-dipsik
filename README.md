@@ -28,7 +28,8 @@ Tools (left side, keys in brackets):
   Rotation applies to every kind, including road and water. `Alt` also disables
   position/size snapping.
 - Block [B] — drag a rectangle to add a building. Set kind (building, wall,
-  road, water) and height in the inspector.
+  road, water), height and building model in the inspector. The model dropdown
+  offers Block (plain box) and five low-poly buildings (see **Models**).
 - Player [P], Zombie [Z], Item [I] — click to place a spawn point. Item spawns
   get an item name and a respawn time.
 - Erase [X] — click to delete.
@@ -37,16 +38,47 @@ Pan with the right mouse button, middle button or `Space` + drag. Zoom with the
 wheel. `Delete` removes the selection, `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo,
 `Ctrl+S` saves.
 
+## Elevation
+
+Imports also fetch SRTM elevation (about 30 m resolution) and store a height
+grid on the map. The editor shades it; the game builds walkable sloped ground,
+places blocks on the terrain, and lets players and zombies climb hills.
+
+Terrain tiles are cached in `.cache/terrain`; the first import of a new area
+needs network access.
+
+## Blender + Blosm (accurate buildings)
+
+The importer can call Blender headless with the
+[Blosm](https://github.com/vvoovv/blosm) add-on instead of approximating
+footprints in JavaScript. Blosm reads the same imported OSM data and builds
+real footprints and heights, including `building:part` pieces and `min_height`.
+The exporter then fits an oriented box to every building object and returns
+blocks (`w`, `d`, `h`, `rot`, elevation offset) to the server.
+
+Requirements:
+
+- Blender 4.5+ with the Blosm add-on installed (Blender 5.0 tested).
+- `blender` on `PATH`, or set `BLENDER=/path/to/blender`.
+
+The checkbox is per-browser (`localStorage`). The server route is
+`GET /api/osm-blosm?lat=&lon=&size=&name=`. Timeout: `BLOSM_TIMEOUT` ms
+(default 240000). Blender work files live in `~/.cache/zumbi-blosm`.
+
 ## Import a square from OpenStreetMap
 
 1. Open **Import OSM…**.
 2. Search a place (Nominatim), or pan and zoom the tile map yourself.
 3. Drag a square over the territory. The footer shows the size in meters
-   (40–1200 m allowed).
+   (40–1200 m allowed). A rotated square needs extra map data around it
+   (`size × (|cos|+|sin|)`, up to 1697 m at 45°); tick **Allow large rotated
+   area** to lift the 1200 m data cap to 2000 m.
 4. Type a map name (the import becomes a new map, nothing is overwritten).
-5. Optional: set **Rotate map** (degrees, clockwise). The imported blocks turn
+5. Optional: tick **Accurate buildings** to run Blosm inside Blender (see
+   below). Slower, but uses real footprints and heights.
+6. Optional: set **Rotate map** (degrees, clockwise). The imported blocks turn
    around the arena center; the arena grows if the turned blocks need more room.
-6. **Import this square**, confirm, then place spawns and press **Save**.
+7. **Import this square**, confirm, then place spawns and press **Save**.
 
 The server queries Overpass for buildings (ways and multipolygon relations,
 including courtyards and `building:part` pieces) and highways. Each footprint is
@@ -55,7 +87,8 @@ shapes are split into a few rotated rectangles. Height comes from `height`, then
 `building:levels` (+ `roof:levels`), then a typical value for the building type.
 Roof canopies, underground and floating parts are skipped, and footprints are
 clipped to the square. Roads become flat, non-solid tiles. Large areas are capped at 3000 building blocks and 4000 road
-tiles; zoom in when the square is too dense.
+tiles; zoom in when the square is too dense. Elevation comes from SRTM and is
+stored with the map (see **Elevation** above).
 
 Public Overpass servers get busy. If a download fails, retry in a minute or use
 the **From file** input with an Overpass/Overpass Turbo JSON export.
@@ -67,6 +100,32 @@ the **From file** input with an Overpass/Overpass Turbo JSON export.
   a ring around the arena.
 - Item spawns place map pickups that respawn after their timer.
 
+## Enemies
+
+All enemies are blocky box characters built in `public/client.js`
+(`makeBlocky`, `makeBird`) and simulated by `server.js`.
+
+- **Zombies** — walkers that follow the nearest live player, collide with
+  blocks and hit at melee range.
+- **Birds** — flying enemies, from wave 2. A bird dives at the nearest player,
+  descends to attack height (player ground + `diveAlt`), hits once, then climbs
+  back to cruise altitude for a random `climbMin`–`climbMax` seconds before the
+  next dive. Birds ignore blocks, so shoot them in the air. They have a small
+  hitbox around the body.
+
+Enemy stats live in `items.json` → `zombies`. A bird type is any entry with
+`"fly": true` plus these fields:
+
+| field | meaning |
+| --- | --- |
+| `altMin`, `altMax` | cruise altitude above the ground, meters |
+| `diveAlt` | attack altitude above the player, meters |
+| `climbMin`, `climbMax` | seconds spent climbing between dives |
+| `wing`, `beak` | bird colors |
+
+The server sends the altitude of flyers in the snapshot; the client animates the
+wing flap and the pitch of the dive.
+
 ## Items and drops
 
 **Items & drops…** edits `items.json` for every map: weapon stats, zombie
@@ -77,9 +136,34 @@ writes the file and pushes the new balance to connected players.
 A map can override parts of this file with optional `drops` and `waves`
 objects in its JSON.
 
-## Maps
+## Models
 
-Maps live in `maps/<id>.json`, the active map id lives in `config.json`.
+Each weapon and pickup is a low-poly GLB in `public/models/`: pistol, smg,
+shotgun, rifle, sniper, medkit, ammo_box, double_damage, nuke. They are built by
+`tools/make_models.py`, a Blender script (barrel points +Y in Blender = -Z in
+the game, origin at model center, 12-352 tris each). Run it inside Blender to
+rebuild the files, or replace a `.glb` with your own export using the same name,
+axis and scale. The client loads them with GLTFLoader and falls back to a plain
+box if a file is missing.
+
+Building models live in `public/models/buildings/` and are built by
+`tools/make_buildings.py`:
+
+| id | model |
+| --- | --- |
+| `house_a` | Building A — gable house |
+| `house_b` | Building B — two-storey cottage |
+| `apartment` | Building C — apartment block |
+| `office` | Building D — office tower |
+| `store` | Building E — corner store |
+
+Each model is normalized to a 1×1 footprint, base `z = 0`, height `z = 1`, front
+along Blender `-Y`. The game scales it by the block `w × h × d`. Select a model
+per block in the inspector; **Block (default)** keeps the plain box. Ids are
+whitelisted in `server.js` and listed in `public/buildings.js` (keep the three in
+sync). Models missing at load time fall back to the box.
+
+## Maps
 **Maps…** lists them, creates a blank one, loads one into the editor, sets the
 active map, or deletes one (the active map cannot be deleted). Saving a map
 that is currently active reloads it live on connected clients.
