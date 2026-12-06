@@ -347,9 +347,9 @@ let nextId = 1, spawnCursor = 0;
 const players = new Map(), zombies = new Map(), pickups = new Map(), rockets = [];
 const game = { n: 0, state: 'intermission', timer: 5, toSpawn: 0, spawnCd: 0 };
 // Global powerup effects. All players share these timers; until values are epoch ms.
-const gfx = { dmgUntil: 0, dmgMult: 2, invUntil: 0, slowUntil: 0, slowMul: 0.35, moonUntil: 0, moonGravity: 8, waveMod: null, nextWaveMod: null };
+const gfx = { dmgUntil: 0, dmgMult: 2, invUntil: 0, slowUntil: 0, slowMul: 0.35, moonUntil: 0, moonGravity: 8, moonJump: 8, waveMod: null, nextWaveMod: null };
 function clearEffects() {
-  Object.assign(gfx, { dmgUntil: 0, dmgMult: 2, invUntil: 0, slowUntil: 0, slowMul: 0.35, moonUntil: 0, moonGravity: 8, waveMod: null, nextWaveMod: null });
+  Object.assign(gfx, { dmgUntil: 0, dmgMult: 2, invUntil: 0, slowUntil: 0, slowMul: 0.35, moonUntil: 0, moonGravity: 8, moonJump: 8, waveMod: null, nextWaveMod: null });
 }
 let respawnQueue = [];
 
@@ -525,7 +525,11 @@ function applyPowerup(def, key) {
   switch (def.effect) {
     case 'invulnerability': gfx.invUntil = Math.max(gfx.invUntil, until); break;
     case 'bullet_time': gfx.slowUntil = Math.max(gfx.slowUntil, until); gfx.slowMul = num(def.slow, 0.35); break;
-    case 'moon_gravity': gfx.moonUntil = Math.max(gfx.moonUntil, until); gfx.moonGravity = num(def.gravity, 8); break;
+    case 'moon_gravity':
+      gfx.moonUntil = Math.max(gfx.moonUntil, until);
+      gfx.moonGravity = num(def.gravity, 8);
+      gfx.moonJump = num(def.jump, 8);
+      break;
     case 'next_wave': {
       const target = items.zombies[def.target] ? def.target : 'normal';
       gfx.nextWaveMod = { target, mult: Math.max(1, num(def.mult, 2)) };
@@ -835,6 +839,7 @@ function tick() {
       i: Math.max(0, Math.ceil((gfx.invUntil - now) / 1000)),
       b: Math.max(0, Math.ceil((gfx.slowUntil - now) / 1000)),
       m: Math.max(0, Math.ceil((gfx.moonUntil - now) / 1000)),
+      mg: gfx.moonGravity, mj: gfx.moonJump,
       nw: gfx.nextWaveMod, wm: gfx.waveMod
     },
     p: [...players.values()].map(p => [p.id, p.name, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), r2(p.pitch), p.alive ? 1 : 0, p.cur, p.score, p.kills]),

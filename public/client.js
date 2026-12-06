@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 let ws, myId = null, items = null, arena = 30, joined = false, mapName = '', spawnPos = { x: 0, z: 0 };
 const me = { hp: 100, alive: true, weapons: ['pistol'], ammo: {}, cur: 'pistol' };
 const wave = { n: 0, state: 'intermission', timer: 0, left: 0 };
-const gfx = { d: 0, i: 0, b: 0, m: 0, nw: null, wm: null };
+const gfx = { d: 0, i: 0, b: 0, m: 0, mg: 8, mj: 8, nw: null, wm: null };
 const waveModText = m => {
   if (!m) return '';
   const t = typeof m === 'string' ? m : m.target;
@@ -699,8 +699,9 @@ function frame(now) {
     pos.x += (fx * mz + rxv * mx) * speed * dt;
     pos.z += (fz * mz + rzv * mx) * speed * dt;
     const gy = terrainHeight(pos.x, pos.z);
-    const grav = gfx.m > 0 ? 8 : 22;
-    if (jump && pos.y <= gy + .01) vy = gfx.m > 0 ? 8 : 7.5;
+    const moon = gfx.m > 0;
+    const grav = moon ? (gfx.mg > 0 ? gfx.mg : 8) : 22;
+    if (jump && pos.y <= gy + .01) vy = moon ? (gfx.mj > 0 ? gfx.mj : 8) : 7.5;
     vy -= grav * dt; pos.y += vy * dt;
     if (pos.y <= gy) { pos.y = gy; vy = 0; }
     collide(.4);

@@ -33,7 +33,7 @@
     "duration": 18,
     "effect": "moon_gravity",
     "gravity": 8,
-
+    "jump": 8,
     "label": "Moon gravity",
     "type": "powerup"
   },
