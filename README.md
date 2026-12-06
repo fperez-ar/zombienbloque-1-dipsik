@@ -126,7 +126,7 @@ Spawn chance: each type has `minWave`, `weight`, `weightPerWave` and
 `maxWeight`. The chance is `weight + weightPerWave` × (wave − `minWave`),
 clamped to `maxWeight`. `normal` takes the chance that is left over.
 
-Enemy stats live in `items.json` → `zombies`. A bird type is any entry with
+Enemy stats live in `items/zombies.json`. A bird type is any entry with
 `"fly": true` plus these fields:
 
 | field | meaning |
@@ -156,12 +156,12 @@ client animates the wing flap, the horse gallop and the rear-up.
 
 ## Items and drops
 
-**Items & drops…** edits `items.json` for every map: weapon stats, zombie
-stats, pickup effects, the drop chance and the weighted drop table. Card names
-are the keys; rename a card and the drop table follows. **Save items.json**
-writes the file and pushes the new balance to connected players.
+**Items & drops…** edits the `items/` files for every map: weapon stats (`weapons.json`), zombie
+stats (`zombies.json`), pickup effects (`pickups.json`), the drop chance and the weighted drop
+table (`drops.json`). Card names are the keys; rename a card and the drop table follows.
+**Save items/** writes the files and pushes the new balance to connected players.
 
-A map can override parts of this file with optional `drops` and `waves`
+A map can override parts of this config with optional `drops` and `waves`
 objects in its JSON.
 
 Powerups are global: a pickup starts one shared timer or queues one shared

@@ -1,0 +1,94 @@
+{
+  "ammo_box": {
+    "color": "#ffd166",
+    "fraction": 0.5,
+    "label": "Ammo",
+    "type": "ammo"
+  },
+  "bullet_time": {
+    "color": "#7fe7ff",
+    "duration": 10,
+    "effect": "bullet_time",
+    "label": "Bullet time",
+    "slow": 0.35,
+    "type": "powerup"
+  },
+  "double_damage": {
+    "color": "#ff6bff",
+    "duration": 15,
+    "effect": "double_damage",
+    "label": "Double damage",
+    "mult": 2,
+    "type": "powerup"
+  },
+  "invulnerability": {
+    "color": "#7dff9e",
+    "duration": 12,
+    "effect": "invulnerability",
+    "label": "Invulnerability",
+    "type": "powerup"
+  },
+  "moon_gravity": {
+    "color": "#c8b6ff",
+    "duration": 18,
+    "effect": "moon_gravity",
+    "gravity": 8,
+
+    "label": "Moon gravity",
+    "type": "powerup"
+  },
+  "wave_modifier": {
+    "color": "#ffad5c",
+    "effect": "next_wave",
+    "label": "Increased enemies next wave",
+    "mult": 2,
+    "target": "tank",
+    "type": "powerup"
+  },
+  "medkit": {
+    "amount": 35,
+    "color": "#ff4d6d",
+    "label": "Medkit",
+    "type": "health"
+  },
+  "nuke": {
+    "color": "#fff3a0",
+    "label": "NUKE!",
+    "type": "nuke"
+  },
+  "rifle": {
+    "ammo": 90,
+    "color": "#8affa0",
+    "label": "Rifle",
+    "type": "weapon",
+    "weapon": "rifle"
+  },
+  "rocket": {
+    "ammo": 3,
+    "color": "#ff7a3d",
+    "label": "Rocket launcher",
+    "type": "weapon",
+    "weapon": "rocket"
+  },
+  "shotgun": {
+    "ammo": 24,
+    "color": "#ffb04a",
+    "label": "Shotgun",
+    "type": "weapon",
+    "weapon": "shotgun"
+  },
+  "smg": {
+    "ammo": 120,
+    "color": "#7fd6ff",
+    "label": "SMG",
+    "type": "weapon",
+    "weapon": "smg"
+  },
+  "sniper": {
+    "ammo": 10,
+    "color": "#ff5c7a",
+    "label": "Sniper",
+    "type": "weapon",
+    "weapon": "sniper"
+  }
+}

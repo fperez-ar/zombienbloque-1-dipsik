@@ -20,18 +20,36 @@ const PUBLIC = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 const THREE_EXAMPLES = path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm');
 const MODELS_DIR = path.join(__dirname, 'public', 'models');
-const ITEMS_PATH = path.join(__dirname, 'items.json');
+const ITEMS_DIR = path.join(__dirname, 'items');
+const ITEM_CATEGORIES = ['drops', 'weapons', 'pickups', 'zombies'];
 const MAPS_DIR = path.join(__dirname, 'maps');
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 fs.mkdirSync(MAPS_DIR, { recursive: true });
 
-let items = JSON.parse(fs.readFileSync(ITEMS_PATH, 'utf8'));
-fs.watchFile(ITEMS_PATH, { interval: 1000 }, () => {
-  try {
-    items = JSON.parse(fs.readFileSync(ITEMS_PATH, 'utf8'));
-    log('info', 'items.json reloaded');
-    broadcast({ t: 'items', items });
-  } catch (e) { log('error', 'items.json NOT reloaded:', e.message); }
+function loadItems() {
+  const out = {};
+  for (const cat of ITEM_CATEGORIES) {
+    out[cat] = JSON.parse(fs.readFileSync(path.join(ITEMS_DIR, cat + '.json'), 'utf8'));
+  }
+  return out;
+}
+function saveItems(next) {
+  for (const cat of ITEM_CATEGORIES) {
+    const data = next[cat] ?? items[cat];
+    fs.writeFileSync(path.join(ITEMS_DIR, cat + '.json'), JSON.stringify(data, null, 2) + '\n');
+  }
+}
+let items = loadItems();
+let itemsReloadTimer = null;
+fs.watch(ITEMS_DIR, { persistent: false }, () => {
+  clearTimeout(itemsReloadTimer);
+  itemsReloadTimer = setTimeout(() => {
+    try {
+      items = loadItems();
+      log('info', 'items/ reloaded');
+      broadcast({ t: 'items', items });
+    } catch (e) { log('error', 'items/ NOT reloaded:', e.message); }
+  }, 150);
 });
 
 /* ---------------- maps ---------------- */
@@ -194,8 +212,8 @@ async function api(req, res, url, q) {
       if (req.method === 'PUT') {
         const next = JSON.parse(await readBody(req));
         JSON.stringify(next); // validate serializable
-        if (!next.weapons || !next.zombies || !next.pickups) throw new Error('items.json needs weapons, zombies and pickups');
-        fs.writeFileSync(ITEMS_PATH, JSON.stringify(next, null, 2));
+        if (!next.weapons || !next.zombies || !next.pickups) throw new Error('items need weapons, zombies and pickups');
+        saveItems(next);
         items = next; broadcast({ t: 'items', items });
         return json(res, 200, { ok: true });
       }

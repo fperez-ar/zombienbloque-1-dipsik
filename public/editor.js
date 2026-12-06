@@ -744,9 +744,9 @@ async function openItems() {
   const IT = JSON.parse(JSON.stringify(S.items));
   modal.classList.add('open', 'multi');
   $('pbody').onclick = null;
-  $('multi-title').textContent = 'Items & drops (items.json)';
+  $('multi-title').textContent = 'Items & drops (items/)';
   $('multi-foot').innerHTML = `<span id="itstatus" style="margin-right:10px;opacity:.7;font-size:12px"></span>
-    <button id="multi-close">Close</button><button id="multi-save" class="primary">Save items.json</button>`;
+    <button id="multi-close">Close</button><button id="multi-save" class="primary">Save items/</button>`;
   const root = $('multi-panels');
   $('multi-close').onclick = closeModal;
 
@@ -877,7 +877,7 @@ async function openItems() {
       await api('/api/items', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(IT) });
       S.items = IT;
       $('itstatus').textContent = 'Saved';
-      toast('items.json saved');
+      toast('items/ saved');
       renderInsp();
     } catch (e) { $('itstatus').textContent = 'Error: ' + e.message; }
   };

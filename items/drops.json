@@ -1,0 +1,64 @@
+{
+  "baseChance": 0.15,
+  "lifetime": 30,
+  "table": [
+    {
+      "item": "ammo_box",
+      "weight": 30
+    },
+    {
+      "item": "medkit",
+      "weight": 24
+    },
+    {
+      "item": "shotgun",
+      "minWave": 1,
+      "weight": 12
+    },
+    {
+      "item": "smg",
+      "minWave": 1,
+      "weight": 12
+    },
+    {
+      "item": "rifle",
+      "minWave": 3,
+      "weight": 8
+    },
+    {
+      "item": "sniper",
+      "minWave": 4,
+      "weight": 5
+    },
+    {
+      "item": "rocket",
+      "minWave": 2,
+      "weight": 6
+    },
+    {
+      "item": "double_damage",
+      "weight": 8
+    },
+    {
+      "item": "invulnerability",
+      "weight": 4
+    },
+    {
+      "item": "bullet_time",
+      "weight": 4
+    },
+    {
+      "item": "moon_gravity",
+      "weight": 4
+    },
+    {
+      "item": "wave_modifier",
+      "weight": 4
+    },
+    {
+      "item": "nuke",
+      "minWave": 3,
+      "weight": 2
+    }
+  ]
+}
