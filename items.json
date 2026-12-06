@@ -1,6 +1,6 @@
 {
   "drops": {
-    "baseChance": 0.35,
+    "baseChance": 0.15,
     "lifetime": 30,
     "table": [
       {
@@ -277,7 +277,7 @@
       "minWave": 2,
       "scale": 0.85,
       "score": 90,
-      "speed": 1.7,
+      "speed": 2.5,
       "weight": 0.06,
       "weightPerWave": 0.06
     },
@@ -288,7 +288,7 @@
       "chargeRange": 30,
       "chargeSpeed": 4.5,
       "color": "#5b4636",
-      "cooldown": 1.6,
+      "cooldown": 2.6,
       "damage": 30,
       "dropMult": 3,
       "fleeDistance": 14,
@@ -299,10 +299,10 @@
       "hitHeight": 2.7,
       "hitRange": 1.6,
       "hitWidth": 0.36,
-      "hp": 7.5,
+      "hp": 5,
       "mane": "#241d16",
-      "maxWeight": 0.12,
-      "minWave": 4,
+      "maxWeight": 0.1,
+      "minWave": 5,
       "model": "horse",
       "scale": 1.5,
       "score": 600,
