@@ -4,13 +4,17 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { WebSocketServer } = require('ws');
-const { fetchOsmMap, geocode, osmToMapFromJson } = require('./osm');
+const { fetchOsmData, fetchOsmMap, geocode, osmToMap, osmToMapFromJson, osmToXml } = require('./osm');
+const { buildTerrain, heightAt } = require('./terrain');
+const { buildAccurateBuildings } = require('./blosm');
 
 const PORT = +process.env.PORT || 3000;
 const TICK = 20, DT = 1 / TICK;
 const MAX_ZOMBIES = 30;
 const PUBLIC = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
+const THREE_EXAMPLES = path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm');
+const MODELS_DIR = path.join(__dirname, 'public', 'models');
 const ITEMS_PATH = path.join(__dirname, 'items.json');
 const MAPS_DIR = path.join(__dirname, 'maps');
 const CONFIG_PATH = path.join(__dirname, 'config.json');
@@ -66,6 +70,7 @@ function sanitizeMap(m, id) {
     size: Math.max(20, Math.min(2000, Math.round(num(m.size, 150)))),
     origin: m.origin && Number.isFinite(+m.origin.lat) ? m.origin : null,
     blocks: (Array.isArray(m.blocks) ? m.blocks : []).slice(0, 20000).map(sanitizeBlock),
+    terrain: sanitizeTerrain(m.terrain),
     playerSpawns: (Array.isArray(m.playerSpawns) ? m.playerSpawns : []).slice(0, 64).map(pt),
     zombieSpawns: (Array.isArray(m.zombieSpawns) ? m.zombieSpawns : []).slice(0, 256).map(pt),
     itemSpawns: (Array.isArray(m.itemSpawns) ? m.itemSpawns : []).slice(0, 256).map(s => ({ ...pt(s), item: String(s.item || 'medkit'), respawn: Math.max(0, num(s.respawn, 20)) })),
@@ -182,15 +187,32 @@ async function api(req, res, url, q) {
       }
     }
     if (url === '/api/osm' && req.method === 'GET') {
-      const lat = +q.get('lat'), lon = +q.get('lon'), size = Math.max(40, Math.min(1200, +q.get('size') || 150));
+      const maxSize = q.get('big') ? 2000 : 1200;
+      const lat = +q.get('lat'), lon = +q.get('lon'), size = Math.max(40, Math.min(maxSize, +q.get('size') || 150));
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return json(res, 400, { error: 'lat/lon required' });
       const map = await fetchOsmMap({ lat, lon, size, name: q.get('name') || undefined });
+      await withTerrain(map, { lat, lon, size: map.size });
+      return json(res, 200, map);
+    }
+    if (url === '/api/osm-blosm' && req.method === 'GET') {
+      const maxSize = q.get('big') ? 2000 : 1200;
+      const lat = +q.get('lat'), lon = +q.get('lon'), size = Math.max(40, Math.min(maxSize, +q.get('size') || 150));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return json(res, 400, { error: 'lat/lon required' });
+      const name = q.get('name') || undefined;
+      const { osm, bbox } = await fetchOsmData({ lat, lon, size });
+      const map = osmToMap(osm, { bbox, name, size });
+      map.size = Math.round(size);
+      const accurate = await buildAccurateBuildings({ lat, lon, size, xml: osmToXml(osm) });
+      map.blocks = map.blocks.filter(b => b.kind !== 'building').concat(accurate.blocks);
+      map.stats = { ...(map.stats || {}), buildings: accurate.blocks.length, blosm: true, blosmMs: accurate.ms };
+      await withTerrain(map, { lat, lon, size: map.size });
       return json(res, 200, map);
     }
     if (url === '/api/osm-raw' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       if (!body || !Array.isArray(body.elements)) return json(res, 400, { error: 'elements[] required' });
       const map = osmToMapFromJson({ elements: body.elements }, { name: body.name, size: body.size });
+      if (map.origin && Number.isFinite(+map.origin.lat)) await withTerrain(map, { lat: +map.origin.lat, lon: +map.origin.lon, size: map.size });
       return json(res, 200, map);
     }
     if (url === '/api/geocode' && req.method === 'GET') return json(res, 200, await geocode(q.get('q') || ''));
@@ -200,13 +222,29 @@ async function api(req, res, url, q) {
   }
 }
 
+async function withTerrain(map, { lat, lon, size }) {
+  try {
+    const terrain = await buildTerrain({ lat, lon, size });
+    terrain.size = Math.round(size);
+    map.terrain = terrain;
+    for (const b of map.blocks) {
+      b.y = Math.round((heightAt(terrain, b.x, b.z) + (+b.y0 || 0)) * 100) / 100;
+      delete b.y0;
+    }
+    map.stats = { ...(map.stats || {}), elevation: [terrain.min, terrain.max] };
+  } catch (e) {
+    console.warn('[terrain] unavailable:', e.message);
+  }
+}
+
 function handler(req, res) {
   const parsed = new URL(req.url, 'http://x');
   const url = decodeURIComponent(parsed.pathname);
   if (url.startsWith('/api/')) return api(req, res, url, parsed.searchParams);
   const isThree = url.startsWith('/three/');
-  const base = isThree ? THREE_DIR : PUBLIC;
-  const file = path.join(base, isThree ? url.slice(7) : (url === '/' ? 'index.html' : url === '/editor' ? 'editor.html' : url));
+  const isEx = url.startsWith('/three-examples/');
+  const base = isThree ? THREE_DIR : isEx ? THREE_EXAMPLES : PUBLIC;
+  const file = path.join(base, isThree ? url.slice(7) : isEx ? url.slice(16) : (url === '/' ? 'index.html' : url === '/editor' ? 'editor.html' : url));
   if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
@@ -292,7 +330,7 @@ function spawnPoint() {
 function resetPlayer(p, full) {
   p.hp = 100; p.alive = true;
   const s = spawnPoint();
-  p.pos = [s.x, 0, s.z];
+  p.pos = [s.x, heightAt(map.terrain, s.x, s.z), s.z];
   if (full) {
     p.weapons = { pistol: true }; p.ammo = {}; p.cur = 'pistol';
     p.score = 0; p.kills = 0; p.dmgUntil = 0;
@@ -547,13 +585,15 @@ wss.on('connection', ws => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'join' && !p) {
       p = newPlayer(ws, m.name); players.set(p.id, p);
-      send(p, { t: 'welcome', id: p.id, items, obstacles, arena, map: { id: activeId, name: map.name, size: map.size }, spawn: spawnPoint() });
+      send(p, { t: 'welcome', id: p.id, items, obstacles, arena, map: { id: activeId, name: map.name, size: map.size, terrain: map.terrain }, spawn: spawnPoint() });
       toast(`${p.name} joined`);
       return;
     }
     if (!p) return;
     if (m.t === 'state' && p.alive && Array.isArray(m.p)) {
-      p.pos = [Math.max(-arena + .5, Math.min(arena - .5, num(m.p[0]))), Math.max(0, Math.min(6, num(m.p[1]))), Math.max(-arena + .5, Math.min(arena - .5, num(m.p[2])))];
+      const px = Math.max(-arena + .5, Math.min(arena - .5, num(m.p[0]))), pz = Math.max(-arena + .5, Math.min(arena - .5, num(m.p[2])));
+      const gy = heightAt(map.terrain, px, pz);
+      p.pos = [px, Math.max(gy - 1, Math.min(gy + 30, num(m.p[1]))), pz];
       p.yaw = num(m.yaw); p.pitch = num(m.pitch);
     } else if (m.t === 'shoot') shoot(p, m);
     else if (m.t === 'restart') resetGame();

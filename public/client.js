@@ -135,18 +135,34 @@ function buildWorld(obstacles) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.magFilter = THREE.NearestFilter;
   tex.repeat.set(arena, arena);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(arena * 2, arena * 2), new THREE.MeshLambertMaterial({ map: tex }));
-  ground.rotation.x = -Math.PI / 2;
+  let ground;
+  if (terrain) ground = terrainGround(arena, tex);
+  else {
+    ground = new THREE.Mesh(new THREE.PlaneGeometry(arena * 2, arena * 2), new THREE.MeshLambertMaterial({ map: tex }));
+    ground.rotation.x = -Math.PI / 2;
+  }
   worldGroup.add(ground);
   const wallMat = lambert('#2a2f3a'), t = 1, h = 4;
+  const wallBase = terrain ? Math.min(...terrain.heights) : 0;
   for (const [x, z, w, d] of [[0, -arena - t / 2, arena * 2 + 2, t], [0, arena + t / 2, arena * 2 + 2, t], [-arena - t / 2, 0, t, arena * 2], [arena + t / 2, 0, t, arena * 2]]) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat); m.position.set(x, h / 2, z); worldGroup.add(m);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat); m.position.set(x, wallBase + h / 2, z); worldGroup.add(m);
   }
   for (const b of obstacles) {
     const flat = b.kind === 'road' || b.kind === 'water';
+    const base = b.y || 0;
+    const rot = -(b.rot || 0) * Math.PI / 180;
+    const model = b.kind === 'building' && b.model && buildingAssets[b.model];
+    if (model) {
+      const m = model.clone(true);
+      m.scale.set(b.w, b.h, b.d);
+      m.position.set(b.x, base, b.z);
+      m.rotation.y = rot;
+      worldGroup.add(m);
+      continue;
+    }
     const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), lambert(blockColor(b)));
-    m.position.set(b.x, flat ? b.h / 2 + 0.005 : b.h / 2, b.z);
-    m.rotation.y = -(b.rot || 0) * Math.PI / 180;
+    m.position.set(b.x, base + (flat ? b.h / 2 + 0.005 : b.h / 2), b.z);
+    m.rotation.y = rot;
     worldGroup.add(m);
   }
 }
@@ -411,7 +427,9 @@ let vy = 0;
 function collide(r) {
   for (const b of obstacles) {
     if (b.solid === false) continue;
-    if (pos.y >= b.h - 0.05) continue;
+    const base = b.y || 0;
+    if (pos.y >= base + b.h - 0.05) continue;
+    if (base > pos.y + 1.7) continue;
     const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
     const wx = pos.x - b.x, wz = pos.z - b.z;
     let lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
@@ -489,9 +507,10 @@ function frame(now) {
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rxv = Math.cos(yaw), rzv = -Math.sin(yaw);
     pos.x += (fx * mz + rxv * mx) * speed * dt;
     pos.z += (fz * mz + rzv * mx) * speed * dt;
-    if (jump && pos.y <= 0) vy = 7.5;
+    const gy = terrainHeight(pos.x, pos.z);
+    if (jump && pos.y <= gy + .01) vy = 7.5;
     vy -= 22 * dt; pos.y += vy * dt;
-    if (pos.y <= 0) { pos.y = 0; vy = 0; }
+    if (pos.y <= gy) { pos.y = gy; vy = 0; }
     collide(.4);
     const w = items.weapons[me.cur];
     if (w && ((fireEdge) || ((fireHeld || padFire) && w.auto))) tryShoot(fireEdge);
@@ -553,24 +572,21 @@ function flash(el, cls, ms) { el.classList.add(cls); setTimeout(() => el.classLi
 function onMessage(m) {
   switch (m.t) {
     case 'welcome':
-      myId = m.id; items = m.items; arena = m.arena; obstacles = m.obstacles; buildWorld(obstacles);
+      myId = m.id; items = m.items; arena = m.arena; obstacles = m.obstacles; terrain = m.map?.terrain || null; buildWorld(obstacles);
       mapName = m.map?.name || '';
-      if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = 0; }
+      if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = terrainHeight(pos.x, pos.z); }
       joined = true; $('menu').style.display = 'none'; $('hud').style.display = 'block';
       try { const pl = renderer.domElement.requestPointerLock?.(); pl?.catch?.(() => {}); } catch {}
       break;
     case 'items': items = m.items; shownWeapon = ''; break;
     case 'restart':
-      if (m.spawn) { pos.x = m.spawn[0]; pos.z = m.spawn[2]; pos.y = 0; vy = 0; }
+      if (m.spawn) { pos.x = m.spawn[0]; pos.z = m.spawn[2]; pos.y = terrainHeight(pos.x, pos.z); vy = 0; }
       closePause();
       break;
     case 'map':
-      arena = m.arena; obstacles = m.obstacles; buildWorld(obstacles);
+      arena = m.arena; obstacles = m.obstacles; terrain = m.map?.terrain || null; buildWorld(obstacles);
       mapName = m.map?.name || '';
-      if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = 0; }
-      toast(`Map: ${mapName}`);
-      break;
-    case 'snap': onSnap(m); break;
+      if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = terrainHeight(pos.x, pos.z); vy = 0; }
     case 'me': {
       const wasAlive = me.alive;
       Object.assign(me, { hp: m.hp, alive: m.alive, weapons: m.weapons, ammo: m.ammo, dmg: m.dmg });

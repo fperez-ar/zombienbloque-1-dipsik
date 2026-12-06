@@ -118,6 +118,25 @@ const w2s = (wx, wz) => [S.view.x + wx * S.view.k, S.view.y + wz * S.view.k];
 const DEG = Math.PI / 180;
 const rot2 = (x, z, deg) => { const a = (deg || 0) * DEG, c = Math.cos(a), s = Math.sin(a); return [x * c - z * s, x * s + z * c]; };
 const unrot2 = (x, z, deg) => { const a = (deg || 0) * DEG, c = Math.cos(a), s = Math.sin(a); return [x * c + z * s, -x * s + z * c]; };
+function terrainHeightAt(x, z) {
+  const t = S.map.terrain;
+  if (!t || !Array.isArray(t.heights) || t.cols < 2) return 0;
+  const size = t.size || S.map.size;
+  if (t.rot) [x, z] = unrot2(x, z, t.rot);
+  const u = clamp((x + size / 2) / size, 0, 1) * (t.cols - 1);
+  const v = clamp((z + size / 2) / size, 0, 1) * (t.rows - 1);
+  const i0 = Math.floor(u), j0 = Math.floor(v);
+  const i1 = Math.min(t.cols - 1, i0 + 1), j1 = Math.min(t.rows - 1, j0 + 1);
+  const fu = u - i0, fv = v - j0;
+  const h = (j, i) => Number.isFinite(t.heights[j * t.cols + i]) ? t.heights[j * t.cols + i] : 0;
+  return (h(j0, i0) * (1 - fu) + h(j0, i1) * fu) * (1 - fv) + (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
+}
+
+function resampleTerrain() {
+  if (!S.map.terrain) return;
+  for (const b of S.map.blocks) b.y = r2(terrainHeightAt(b.x, b.z));
+}
+
 function blockCorners(b) {
   const hw = b.w / 2, hd = b.d / 2;
   return [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([x, z]) => {
@@ -141,6 +160,60 @@ function fitView() {
 }
 
 /* ---------- drawing ---------- */
+function terrainExtent(t) {
+  let min = Infinity, max = -Infinity;
+  for (const h of t.heights || []) { if (h < min) min = h; if (h > max) max = h; }
+  if (!Number.isFinite(min)) return [0, 0];
+  return [min, max];
+}
+
+function drawTerrain(k) {
+  const t = S.map.terrain;
+  if (!t || !Array.isArray(t.heights) || t.cols < 2) return;
+  const size = t.size || S.map.size, N = 256;
+  if (!S._tl || S._tl.t !== t || S._tl.size !== size) {
+    const [min, max] = terrainExtent(t);
+    const cv2 = document.createElement('canvas'); cv2.width = cv2.height = N;
+    const g2 = cv2.getContext('2d'), img = g2.createImageData(N, N);
+    for (let py = 0; py < N; py++) {
+      const wz = -size / 2 + (py + .5) / N * size;
+      for (let px = 0; px < N; px++) {
+        let wx = -size / 2 + (px + .5) / N * size;
+        let u = wx, v = wz;
+        if (t.rot) [u, v] = unrot2(wx, wz, t.rot);
+        const tu = clamp((u + size / 2) / size, 0, 1) * (t.cols - 1);
+        const tv = clamp((v + size / 2) / size, 0, 1) * (t.rows - 1);
+        const i0 = Math.floor(tu), j0 = Math.floor(tv);
+        const i1 = Math.min(t.cols - 1, i0 + 1), j1 = Math.min(t.rows - 1, j0 + 1);
+        const fu = tu - i0, fv = tv - j0;
+        const h = (j, i) => Number.isFinite(t.heights[j * t.cols + i]) ? t.heights[j * t.cols + i] : 0;
+        const hh = (h(j0, i0) * (1 - fu) + h(j0, i1) * fu) * (1 - fv) + (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
+        const rel = max > min ? (hh - min) / (max - min) : .5;
+        const o = (py * N + px) * 4;
+        img.data[o] = 42 + rel * 86;
+        img.data[o + 1] = 78 + rel * 52;
+        img.data[o + 2] = 48 + rel * 26;
+        img.data[o + 3] = 120;
+      }
+    }
+    g2.putImageData(img, 0, 0);
+    S._tl = { t, size, cv: cv2, min, max };
+  }
+  const { cv: tex, min, max } = S._tl;
+  const [sx, sy] = w2s(-size / 2, -size / 2);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(...w2s(-size / 2, -size / 2), size * k, size * k); ctx.clip();
+  ctx.imageSmoothingEnabled = true;
+  ctx.globalAlpha = .85;
+  if (t.rot) {
+    const [cx, cy] = w2s(0, 0);
+    ctx.translate(cx, cy); ctx.rotate(t.rot * DEG); ctx.translate(-cx, -cy);
+  }
+  ctx.drawImage(tex, sx, sy, size * k, size * k);
+  ctx.restore();
+  S._elev = [min, max];
+}
+
 function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#0f131a'; ctx.fillRect(0, 0, W, H);
@@ -166,6 +239,8 @@ function draw() {
   ctx.strokeStyle = '#3c5a45'; ctx.lineWidth = 2;
   ctx.strokeRect(bx, by, bx2 - bx, by2 - by);
 
+  S._elev = null;
+  drawTerrain(k);
   // blocks: roads/water first
   const blocks = S.map.blocks;
   for (let pass = 0; pass < 2; pass++) {
@@ -248,8 +323,9 @@ function draw() {
   }
 
   // axis labels
+  const elev = S._elev ? `   elevation ${S._elev[0].toFixed(0)}–${S._elev[1].toFixed(0)} m` : '';
   ctx.fillStyle = '#4d5c72'; ctx.font = '11px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText(`N ↑   ${S.map.size} m   zoom ${k.toFixed(1)} px/m`, 110, 56);
+  ctx.fillText(`N ↑   ${S.map.size} m   zoom ${k.toFixed(1)} px/m${elev}`, 110, 56);
 }
 function handles(b) { return blockCorners(b); }
 function handleAt(sx, sy, b) {
@@ -566,6 +642,7 @@ const keysOfPickups = () => Object.keys(S.items?.pickups || {});
 
 /* ---------- modal ---------- */
 const modal = $('modal');
+let impAbort = null; /* in-flight OSM import fetch, aborted on Cancel / modal close */
 function openModal(title, body, foot) {
   $('pbody').onclick = null;
   $('ptitle').textContent = title;
@@ -573,7 +650,7 @@ function openModal(title, body, foot) {
   $('pfoot').innerHTML = foot || '';
   modal.classList.add('open');
 }
-function closeModal() { modal.classList.remove('open'); if (imp.raf) { cancelAnimationFrame(imp.raf); imp.raf = 0; } }
+function closeModal() { if (impAbort) { impAbort.abort(); impAbort = null; } modal.classList.remove('open'); if (imp.raf) { cancelAnimationFrame(imp.raf); imp.raf = 0; } }
 $('pclose').onclick = closeModal;
 modal.addEventListener('click', e => { if (e.target.dataset.close !== undefined || e.target === modal) closeModal(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
@@ -585,6 +662,7 @@ $('btn-undo').onclick = undo;
 $('btn-redo').onclick = redo;
 $('btn-play').onclick = () => location.href = '/';
 $('btn-save').onclick = () => save();
+$('btn-playmap').onclick = playThisMap;
 
 async function save() {
   const id = S.id || slug(S.map.name);
@@ -595,7 +673,23 @@ async function save() {
     });
     S.id = id; S.dirty = false; document.title = 'Block Zombies map editor';
     say(`Saved "${res.map.name}" → maps/${id}.json`);
-  } catch (e) { say('Save failed: ' + e.message); toast('Save failed: ' + e.message); }
+    return true;
+  } catch (e) { say('Save failed: ' + e.message); toast('Save failed: ' + e.message); return false; }
+}
+
+/* save the current map, make it the active map the game loads, then open the game */
+async function playThisMap() {
+  if (!S.id || S.dirty) { if (!await save()) return; }
+  const id = S.id;
+  try {
+    say('Setting active map…');
+    await api('/api/active', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    S.active = id;
+    location.href = '/';
+  } catch (e) {
+    say('Play failed: ' + e.message);
+    toast('Play failed: ' + e.message);
+  }
 }
 
 async function loadMapId(id) {
@@ -603,7 +697,7 @@ async function loadMapId(id) {
   S.id = id;
   Object.assign(S.map, {
     name: m.name, size: m.size, origin: m.origin || null,
-    blocks: m.blocks || [], playerSpawns: m.playerSpawns || [], zombieSpawns: m.zombieSpawns || [], itemSpawns: m.itemSpawns || []
+    blocks: m.blocks || [], playerSpawns: m.playerSpawns || [], zombieSpawns: m.zombieSpawns || [], itemSpawns: m.itemSpawns || [], terrain: m.terrain || null
   });
   S.sel = null; S.selKind = null; S.dirty = false; S.undo = []; S.redo = [];
   $('mname').value = S.map.name; $('msize').value = S.map.size;
@@ -766,13 +860,89 @@ async function openItems() {
 }
 
 /* ---------- OSM import ---------- */
-const imp = { z: 15, center: null, rect: null, drag: null, pan: null, canvas: null, ctx: null, raf: 0, tiles: new Map(), sizeM: 0 };
+const imp = { z: 15, rot: 0, center: null, rect: null, mode: 'new', drag: null, pan: null, canvas: null, ctx: null, raf: 0, tiles: new Map(), sizeM: 0 };
+const IMP_MAX_M = 1200, IMP_MIN_M = 40;
 const TILE = 256;
 const lon2px = (lon, z) => (lon + 180) / 360 * Math.pow(2, z) * TILE;
 const lat2px = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * Math.pow(2, z) * TILE; };
 const px2lon = (px, z) => px / (Math.pow(2, z) * TILE) * 360 - 180;
 const px2lat = (py, z) => { const n = Math.PI - 2 * Math.PI * py / (Math.pow(2, z) * TILE); return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); };
 const mpp = (lat, z) => 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z);
+
+/* selection = geo {lat, lon, size(m)} + imp.rot (deg); drawn as a rotated square on the tile map */
+function impOrigin() {
+  const c = imp.canvas;
+  return [lon2px(imp.center.lon, imp.z) - c.width / 2, lat2px(imp.center.lat, imp.z) - c.height / 2];
+}
+const IMP_CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+function impCellPx() {
+  const r = imp.rect; if (!r) return null;
+  const [ox, oy] = impOrigin();
+  const half = r.size / mpp(r.lat, imp.z) / 2;
+  return { cx: lon2px(r.lon, imp.z) - ox, cy: lat2px(r.lat, imp.z) - oy, half, rot: imp.rot || 0 };
+}
+function impCornerPx(p, sx, sy) {
+  const [dx, dz] = rot2(sx * p.half, sy * p.half, p.rot);
+  return [p.cx + dx, p.cy + dz];
+}
+function impRotHandlePx(p) {
+  const [dx, dz] = rot2(0, -p.half - 22, p.rot);
+  return [p.cx + dx, p.cy + dz];
+}
+function impToLocal(p, sx, sy) { return unrot2(sx - p.cx, sy - p.cy, p.rot); }
+function impMaxSidePx(lat = imp.center.lat) { return IMP_MAX_M / mpp(lat, imp.z); }
+function impRectFromPx(sx, sy, side) {
+  side = Math.min(side, impMaxSidePx(px2lat(sy, imp.z)));
+  const lat = px2lat(sy + side / 2, imp.z), lon = px2lon(sx + side / 2, imp.z);
+  return { lat, lon, size: side * mpp(lat, imp.z) };
+}
+function impHandleAt(sx, sy) {
+  const p = impCellPx();
+  if (!p || imp.mode !== 'select') return null;
+  const [rx, ry] = impRotHandlePx(p);
+  if (Math.hypot(sx - rx, sy - ry) < 9) return { rot: true };
+  for (const [csx, csy] of IMP_CORNERS) {
+    const [hx, hy] = impCornerPx(p, csx, csy);
+    if (Math.abs(sx - hx) < 9 && Math.abs(sy - hy) < 9) return { corner: true, csx, csy };
+  }
+  const [lx, lz] = impToLocal(p, sx, sy);
+  if (Math.abs(lx) <= p.half && Math.abs(lz) <= p.half) return { inside: true };
+  return null;
+}
+function impSetRot(deg) {
+  imp.rot = ((Math.round(deg) % 360) + 360) % 360;
+  const r = $('improt'), val = $('improtv');
+  if (r) r.value = imp.rot;
+  if (val) val.value = imp.rot;
+}
+function impUpdateInfo() {
+  const r = imp.rect;
+  if (!r) { imp.sizeM = 0; $('impinfo').textContent = 'Select an area'; $('impdo').disabled = true; return; }
+  imp.sizeM = Math.round(r.size);
+  const tooBig = imp.sizeM > IMP_MAX_M, tooSmall = imp.sizeM < IMP_MIN_M;
+  $('impinfo').textContent = tooBig ? `${imp.sizeM} m is too large (max ${IMP_MAX_M} m) — zoom in`
+    : tooSmall ? `${imp.sizeM} m is too small (min ${IMP_MIN_M} m) — zoom out`
+    : `${imp.sizeM} m × ${imp.sizeM} m · ${imp.rot}° — ${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`;
+  $('impdo').disabled = tooBig || tooSmall;
+}
+function syncImpTools() { for (const b of document.querySelectorAll('.imptool')) b.classList.toggle('on', b.dataset.imptool === imp.mode); }
+function syncImpZoom() { const s = $('impzoom'); if (!s) return; s.value = imp.z; $('impzoomval').textContent = imp.z; }
+function impSetZoom(nz, pivotX, pivotY) {
+  nz = clamp(Math.round(nz), 3, 19);
+  if (nz === imp.z) { syncImpZoom(); return; }
+  const c = imp.canvas;
+  const px = pivotX == null ? c.width / 2 : pivotX;
+  const py = pivotY == null ? c.height / 2 : pivotY;
+  const [ox, oy] = impOrigin();
+  const latAt = px2lat(py + oy, imp.z), lonAt = px2lon(px + ox, imp.z);
+  imp.z = nz;
+  imp.center = {
+    lon: px2lon(lon2px(lonAt, nz) - px + c.width / 2, nz),
+    lat: px2lat(lat2px(latAt, nz) - py + c.height / 2, nz)
+  };
+  syncImpZoom();
+  impUpdateInfo();
+}
 
 $('btn-osm').onclick = () => openImport();
 function openImport() {
@@ -781,69 +951,127 @@ function openImport() {
   imp.rect = null; imp.drag = null; imp.tiles.clear();
   openModal('Import square from OpenStreetMap',
     `<div id="imp-search"><input id="impq" placeholder="Search place, address, city…"><button id="impgo">Search</button>
-      <button id="impfit">Reset view</button></div>
-     <div id="imp-wrap"><canvas id="imp" width="760" height="480"></canvas><div id="geo" style="display:none"></div></div>
+      <button id="impfit">Reset zoom</button></div>
+     <div id="imp-wrap"><canvas id="imp" width="760" height="480"></canvas>
+       <div id="imp-tools"><button class="imptool" data-imptool="select">✥ Select / move</button><button class="imptool on" data-imptool="new">▭ New square</button></div>
+       <div id="imp-zoombar"><button id="impzoomout" title="Zoom out">−</button><input id="impzoom" type="range" min="3" max="19" step="1" value="15"><button id="impzoomin" title="Zoom in">+</button><span id="impzoomval">15</span></div>
+       <div id="geo" style="display:none"></div></div>
      <div class="row" style="margin-top:8px"><label>New map name</label><input id="impname" placeholder="Imported square"></div>
-     <div class="row"><label>Rotate map</label><input id="improt" type="number" min="-359" max="359" step="15" style="width:90px"><span style="opacity:.6">degrees clockwise</span></div>
+     <div class="row"><label>Rotation</label><input id="improt" type="range" min="0" max="359" step="1" value="0" style="flex:1;padding:0;background:transparent;border:0"><input id="improtv" type="number" min="0" max="359" step="5" style="width:64px"><span style="opacity:.6">°</span></div>
+     <div class="row"><label>Allow large rotated area</label><input id="impbig" type="checkbox"><span style="opacity:.6">map data up to 2000 m</span></div>
+     <div class="row"><label>Accurate buildings</label><input id="impblosm" type="checkbox"><span style="opacity:.6">Blender + Blosm (slower, roof shapes & real heights)</span></div>
      <div class="row"><label>From file</label><input id="impfile" type="file" accept=".json,application/json"></div>
-     <div class="hintline">Drag a square on the map to choose the territory. Wheel zooms, right-drag pans. Brown = buildings, gray = streets.</div>
-     <div class="hintline">Rotation turns the imported blocks around the arena center. The arena grows if the rotated blocks need more room.</div>
+     <div class="hintline">New square: drag on the map. Select: drag the square to move, drag a corner to resize, drag the circle to rotate. Wheel / slider zooms, right-drag pans. Brown = buildings, gray = streets.</div>
+     <div class="hintline">The tilted square is the territory that gets imported — it becomes upright in the new map (streets aligned with the arena axes).</div>
      <div class="hintline" style="opacity:.5">Imports become a new map — nothing is overwritten until you Save. File input accepts Overpass/Overpass Turbo JSON exports. Map data © OpenStreetMap contributors</div>`,
     `<span class="spacer" id="impinfo">Select an area</span><button data-close>Cancel</button>
      <button id="impdo" class="primary" disabled>Import this square</button>`);
 
   imp.canvas = $('imp'); imp.ctx = imp.canvas.getContext('2d');
-  imp.z = 15;
-  $('improt').value = localStorage.getItem('bz-import-rot') || 0;
   const c = imp.canvas;
+  c.width = clamp(Math.round(innerWidth * .74), 480, 1120);
+  c.height = clamp(Math.round(innerHeight * .62), 320, 700);
+  imp.z = 15; imp.mode = 'new';
+  impSetRot(+localStorage.getItem('bz-import-rot') || 0);
+  $('impbig').checked = localStorage.getItem('bz-import-big') === '1';
+  $('impblosm').checked = localStorage.getItem('bz-import-blosm') === '1';
   localStorage.setItem('bz-import-center', JSON.stringify(imp.center));
+  syncImpTools(); syncImpZoom(); impUpdateInfo();
+
+  $('impzoomin').onclick = () => impSetZoom(imp.z + 1);
+  $('impzoomout').onclick = () => impSetZoom(imp.z - 1);
+  $('impzoom').oninput = e => impSetZoom(+e.target.value);
+  $('improt').oninput = e => { impSetRot(+e.target.value); impUpdateInfo(); };
+  $('improtv').oninput = e => { impSetRot(+e.target.value); impUpdateInfo(); };
+  $('impbig').onchange = e => { localStorage.setItem('bz-import-big', e.target.checked ? '1' : '0'); impUpdateInfo(); };
+  $('impblosm').onchange = e => { localStorage.setItem('bz-import-blosm', e.target.checked ? '1' : '0'); impUpdateInfo(); };
+  for (const b of document.querySelectorAll('.imptool')) b.onclick = () => { imp.mode = b.dataset.imptool; syncImpTools(); };
 
   c.addEventListener('pointerdown', e => {
     try { c.setPointerCapture(e.pointerId); } catch {}
     if (e.button === 2 || e.button === 1) { imp.pan = { x: e.offsetX, y: e.offsetY, c: { ...imp.center } }; return; }
-    const [ox, oy] = [lon2px(imp.center.lon, imp.z) - c.width / 2, lat2px(imp.center.lat, imp.z) - c.height / 2];
-    imp.drag = { ax: e.offsetX + ox, ay: e.offsetY + oy };
+    if (e.button !== 0) return;
+    const hit = impHandleAt(e.offsetX, e.offsetY);
+    if (imp.mode === 'select' && hit) {
+      if (hit.rot) { imp.drag = { type: 'rotate' }; return; }
+      if (hit.corner) { imp.drag = { type: 'resize', csx: hit.csx, csy: hit.csy, orig: { ...imp.rect } }; return; }
+      const [ox, oy] = impOrigin();
+      imp.drag = {
+        type: 'move', orig: { ...imp.rect },
+        lat0: px2lat(e.offsetY + oy, imp.z), lon0: px2lon(e.offsetX + ox, imp.z)
+      };
+      return;
+    }
+    const [ox, oy] = impOrigin();
+    imp.drag = { type: 'create', ax: e.offsetX + ox, ay: e.offsetY + oy };
     imp.rect = null;
+    impUpdateInfo();
   });
+
   c.addEventListener('pointermove', e => {
-    const c2 = c;
-    const [ox, oy] = [lon2px(imp.center.lon, imp.z) - c2.width / 2, lat2px(imp.center.lat, imp.z) - c2.height / 2];
     if (imp.pan) {
       const dx = e.offsetX - imp.pan.x, dy = e.offsetY - imp.pan.y;
       const px = lon2px(imp.pan.c.lon, imp.z) - dx, py = lat2px(imp.pan.c.lat, imp.z) - dy;
       imp.center = { lon: px2lon(px, imp.z), lat: px2lat(py, imp.z) };
       return;
     }
-    if (imp.drag) {
+    const d = imp.drag;
+    if (!d) {
+      const hit = impHandleAt(e.offsetX, e.offsetY);
+      c.style.cursor = imp.mode !== 'select' ? 'crosshair'
+        : !hit ? 'default' : hit.inside ? 'move' : hit.rot ? 'grab' : 'nwse-resize';
+      return;
+    }
+    const [ox, oy] = impOrigin();
+    if (d.type === 'create') {
       const bx = e.offsetX + ox, by = e.offsetY + oy;
-      const side = Math.max(Math.abs(bx - imp.drag.ax), Math.abs(by - imp.drag.ay));
-      const sx = bx < imp.drag.ax ? imp.drag.ax - side : imp.drag.ax, sy = by < imp.drag.ay ? imp.drag.ay - side : imp.drag.ay;
-      imp.rect = { x: sx, y: sy, w: side, h: side };
-      const lat = px2lat(sy + side / 2, imp.z), lon = px2lon(sx + side / 2, imp.z);
-      imp.sizeM = Math.round(side * mpp(lat, imp.z));
-      $('impinfo').textContent = `${imp.sizeM} m × ${imp.sizeM} m — ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-      $('impdo').disabled = imp.sizeM < 40 || imp.sizeM > 1200;
-      if (imp.sizeM > 1200) $('impinfo').textContent = `${imp.sizeM} m is too large (max 1200 m) — zoom in`;
+      const side = Math.max(Math.abs(bx - d.ax), Math.abs(by - d.ay), 4);
+      const sx = bx < d.ax ? d.ax - side : d.ax, sy = by < d.ay ? d.ay - side : d.ay;
+      imp.rect = impRectFromPx(sx, sy, side);
+      impUpdateInfo();
+    } else if (d.type === 'resize') {
+      const half0 = d.orig.size / mpp(d.orig.lat, imp.z) / 2;
+      const cx0 = lon2px(d.orig.lon, imp.z) - ox, cy0 = lat2px(d.orig.lat, imp.z) - oy;
+      const [lx, lz] = unrot2(e.offsetX - cx0, e.offsetY - cy0, imp.rot);
+      const ax = -d.csx * half0, az = -d.csy * half0;
+      const dx = lx - ax, dz = lz - az;
+      const half = Math.min(Math.max(Math.abs(dx), Math.abs(dz), 2) / 2, impMaxSidePx(d.orig.lat) / 2);
+      const ncx = ax + (dx < 0 ? -1 : 1) * half, ncz = az + (dz < 0 ? -1 : 1) * half;
+      const [gx, gz] = rot2(ncx, ncz, imp.rot);
+      const lat = px2lat(cy0 + gz, imp.z), lon = px2lon(cx0 + gx, imp.z);
+      imp.rect = { lat, lon, size: half * 2 * mpp(lat, imp.z) };
+      impUpdateInfo();
+    } else if (d.type === 'move') {
+      imp.rect = {
+        lat: d.orig.lat + (px2lat(e.offsetY + oy, imp.z) - d.lat0),
+        lon: d.orig.lon + (px2lon(e.offsetX + ox, imp.z) - d.lon0),
+        size: d.orig.size
+      };
+      impUpdateInfo();
+    } else if (d.type === 'rotate') {
+      const p = impCellPx();
+      if (!p) return;
+      let deg = Math.atan2(e.offsetY - p.cy, e.offsetX - p.cx) / DEG + 90;
+      if (!e.altKey) deg = Math.round(deg / 5) * 5;
+      impSetRot(deg);
+      impUpdateInfo();
     }
   });
-  c.addEventListener('pointerup', () => { imp.pan = null; imp.drag = null; });
+
+  c.addEventListener('pointerup', () => {
+    imp.pan = null;
+    const d = imp.drag; imp.drag = null;
+    if (d && d.type === 'create') { imp.mode = 'select'; syncImpTools(); impUpdateInfo(); }
+  });
+
   c.addEventListener('wheel', e => {
     e.preventDefault();
-    const nz = clamp(imp.z + (e.deltaY < 0 ? 1 : -1), 3, 19);
-    if (nz === imp.z) return;
-    // keep cursor geo point stable
-    const [ox, oy] = [lon2px(imp.center.lon, imp.z) - c.width / 2, lat2px(imp.center.lat, imp.z) - c.height / 2];
-    const wx = e.offsetX + ox, wy = e.offsetY + oy;
-    const latAt = px2lat(wy, imp.z), lonAt = px2lon(wx, imp.z);
-    imp.z = nz;
-    const px = lon2px(lonAt, nz), py = lat2px(latAt, nz);
-    imp.center = { lon: px2lon(px - (e.offsetX - c.width / 2), nz), lat: px2lat(py - (e.offsetY - c.height / 2), nz) };
+    impSetZoom(imp.z + (e.deltaY < 0 ? 1 : -1), e.offsetX, e.offsetY);
   }, { passive: false });
   c.addEventListener('contextmenu', e => e.preventDefault());
 
-  $('impfit').onclick = () => { imp.rect = null; imp.z = 15; };
-  $('impdo').onclick = doImport;
-  $('impfile').onchange = async e => {
+  $('impfit').onclick = () => impSetZoom(15);
+  $('impdo').onclick = doImport;  $('impfile').onchange = async e => {
     const f = e.target.files?.[0]; if (!f) return;
     $('impinfo').textContent = 'Reading file…';
     try {
@@ -872,7 +1100,10 @@ function openImport() {
       geo.onclick = ev => {
         const i = ev.target.dataset.i; if (i === undefined) return;
         imp.center = { lat: +res[i].lat, lon: +res[i].lon };
-        imp.z = 16; imp.rect = null; geo.style.display = 'none';
+        imp.rect = null;
+        impSetZoom(16);
+        impUpdateInfo();
+        geo.style.display = 'none';
       };
       $('impinfo').textContent = `${res.length} result(s)`;
     } catch (e) { $('impinfo').textContent = 'Search failed: ' + e.message; }
@@ -890,47 +1121,76 @@ function impDraw() {
   const cx = lon2px(imp.center.lon, z), cy = lat2px(imp.center.lat, z);
   const ox = cx - c.width / 2, oy = cy - c.height / 2;
   g.fillStyle = '#0d1219'; g.fillRect(0, 0, c.width, c.height);
-  const x0 = Math.floor(ox / TILE), x1 = Math.floor((ox + c.width) / TILE);
-  const y0 = Math.floor(oy / TILE), y1 = Math.floor((oy + c.height) / TILE);
-  for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
-    if (ty < 0 || ty >= n) continue;
-    const wx2 = ((tx % n) + n) % n;
-    const key = `${z}/${wx2}/${ty}`;
-    let t = imp.tiles.get(key);
-    if (!t) {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      t = { img, ok: false };
-      img.onload = () => { t.ok = true; };
-      img.src = `https://tile.openstreetmap.org/${key}.png`;
-      imp.tiles.set(key, t);
+  const tileRange = () => [[Math.floor(ox / TILE), Math.floor((ox + c.width) / TILE)], [Math.floor(oy / TILE), Math.floor((oy + c.height) / TILE)]];
+  const drawTiles = () => {
+    const [[x0, x1], [y0, y1]] = tileRange();
+    for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
+      if (ty < 0 || ty >= n) continue;
+      const wx2 = ((tx % n) + n) % n;
+      const key = `${z}/${wx2}/${ty}`;
+      let t = imp.tiles.get(key);
+      if (!t) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        t = { img, ok: false };
+        img.onload = () => { t.ok = true; };
+        img.src = `https://tile.openstreetmap.org/${key}.png`;
+        imp.tiles.set(key, t);
+      }
+      const sx = tx * TILE - ox, sy = ty * TILE - oy;
+      if (t.ok) g.drawImage(t.img, sx, sy, TILE, TILE);
+      else { g.fillStyle = '#141b24'; g.fillRect(sx, sy, TILE, TILE); }
     }
-    const sx = tx * TILE - ox, sy = ty * TILE - oy;
-    if (t.ok) g.drawImage(t.img, sx, sy, TILE, TILE);
-    else { g.fillStyle = '#141b24'; g.fillRect(sx, sy, TILE, TILE); }
-  }
-  // shade outside selection
-  if (imp.rect) {
-    const r = imp.rect;
+  };
+  drawTiles();
+
+  const p = impCellPx();
+  if (p) {
+    const squarePath = () => {
+      g.beginPath();
+      IMP_CORNERS.forEach(([sx, sy], i) => {
+        const [hx, hy] = impCornerPx(p, sx, sy);
+        i ? g.lineTo(hx, hy) : g.moveTo(hx, hy);
+      });
+      g.closePath();
+    };
+    // dim everywhere, then redraw tiles inside the (rotated) selection
     g.fillStyle = 'rgba(8,12,18,.55)';
-    g.fillRect(0, 0, c.width, r.y);
-    g.fillRect(0, r.y + r.h, c.width, c.height - r.y - r.h);
-    g.fillRect(0, r.y, r.x, r.h);
-    g.fillRect(r.x + r.w, r.y, c.width - r.x - r.w, r.h);
-    g.strokeStyle = '#7fd0ff'; g.lineWidth = 2;
-    g.strokeRect(r.x + .5, r.y + .5, r.w - 1, r.h - 1);
+    g.fillRect(0, 0, c.width, c.height);
+    g.save(); squarePath(); g.clip(); drawTiles(); g.restore();
+
+    g.strokeStyle = '#7fd0ff'; g.lineWidth = 2; squarePath(); g.stroke();
     g.fillStyle = '#7fd0ff';
-    for (const [hx, hy] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) g.fillRect(hx - 4, hy - 4, 8, 8);
+    for (const [sx, sy] of IMP_CORNERS) { const [hx, hy] = impCornerPx(p, sx, sy); g.fillRect(hx - 4, hy - 4, 8, 8); }
+    if (imp.mode === 'select') {
+      const [tx, ty] = impCornerPx(p, 0, -1);
+      const [rx, ry] = impRotHandlePx(p);
+      g.strokeStyle = 'rgba(127,208,255,.6)'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(tx, ty); g.lineTo(rx, ry); g.stroke();
+      g.fillStyle = '#7fd0ff'; g.beginPath(); g.arc(rx, ry, 5.5, 0, 6.2832); g.fill();
+      g.fillStyle = '#0f131a'; g.beginPath(); g.arc(rx, ry, 2, 0, 6.2832); g.fill();
+    }
+    const label = `${Math.round(imp.rect.size)} m · ${imp.rot}°`;
+    g.font = 'bold 11px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const tw = g.measureText(label).width + 12;
+    g.fillStyle = 'rgba(8,12,18,.8)';
+    g.fillRect(p.cx - tw / 2, p.cy - 9, tw, 18);
+    g.fillStyle = '#cfe8ff'; g.fillText(label, p.cx, p.cy + 1);
   }
 }
 
 function importRotation() {
-  const deg = ((+$('improt').value || 0) % 360 + 360) % 360;
+  const deg = imp.rot || 0;
   localStorage.setItem('bz-import-rot', deg);
   return deg;
 }
 
+function importAllowBig() {
+  return localStorage.getItem('bz-import-big') === '1';
+}
+
 function rotateImported(m, deg) {
+  if (m.terrain) m.terrain.rot = r2((((m.terrain.rot || 0) + deg) % 360 + 360) % 360);
   if (!deg) return m;
   for (const b of m.blocks || []) {
     const [x, z] = rot2(b.x, b.z, deg);
@@ -951,6 +1211,15 @@ function rotateImported(m, deg) {
   return m;
 }
 
+function clipImported(m, half) {
+  const overlaps = b => { const [x0, x1, z0, z1] = blockExtents(b); return x0 < half && x1 > -half && z0 < half && z1 > -half; };
+  m.blocks = (m.blocks || []).filter(overlaps);
+  for (const k of ['playerSpawns', 'zombieSpawns', 'itemSpawns'])
+    m[k] = (m[k] || []).filter(s => Math.abs(s.x) <= half && Math.abs(s.z) <= half);
+  m.size = Math.round(half * 2);
+  return m;
+}
+
 function applyImported(m, name) {
   snapshot();
   S.id = null;
@@ -958,6 +1227,8 @@ function applyImported(m, name) {
   S.map.blocks = m.blocks;
   S.map.size = m.size;
   S.map.origin = m.origin;
+  S.map.terrain = m.terrain || null;
+  resampleTerrain();
   S.map.playerSpawns = [{ x: 0, z: 0 }];
   S.map.zombieSpawns = [];
   S.map.itemSpawns = [];
@@ -974,27 +1245,55 @@ function applyImported(m, name) {
 async function doImport() {
   const r = imp.rect;
   if (!r) return;
-  const lat = px2lat(r.y + r.h / 2, imp.z), lon = px2lon(r.x + r.w / 2, imp.z);
-  const size = Math.round(r.w * mpp(lat, imp.z));
-  if (size < 40) return toast('Square too small (min 40 m)');
-  $('impinfo').textContent = 'Downloading OSM data…';
+  const lat = r.lat, lon = r.lon;
+  const size = Math.min(Math.round(r.size), IMP_MAX_M);
+  if (size < IMP_MIN_M) return toast(`Square too small (min ${IMP_MIN_M} m)`);
+  const rot = importRotation();
+  const a = rot * DEG;
+  const bboxSize = Math.round(size * (Math.abs(Math.cos(a)) + Math.abs(Math.sin(a))));
+  const big = importAllowBig();
+  const maxData = big ? 2000 : 1200;
+  if (bboxSize > maxData) return toast(`Rotated square needs ${bboxSize} m of map data (max ${maxData} m) — reduce size or rotation${big ? '' : ', or tick "Allow large rotated area"'}`, 5000);
+  const blosm = localStorage.getItem('bz-import-blosm') === '1';
+  const status = msg => { $('impinfo').textContent = msg; };
+  const ctrl = new AbortController();
+  impAbort = ctrl;
+  const cancel = () => { if (!ctrl.signal.aborted) ctrl.abort(); };
+  const progress = (msg, ms = 0) => toast(msg, ms, { onCancel: cancel, cancelLabel: 'Cancel' });
+  status(blosm ? 'Downloading OSM + Blosm 3D buildings (may take a minute)…' : 'Downloading OSM data…');
+  progress(blosm ? 'Downloading OSM + Blosm data…' : 'Downloading OSM data…');
   $('impdo').disabled = true;
   try {
     const name = $('impname').value.trim() || `Imported ${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-    const m = await api(`/api/osm?lat=${lat}&lon=${lon}&size=${size}&name=${encodeURIComponent(name)}`);
+    const url = blosm ? '/api/osm-blosm' : '/api/osm';
+    const m = await apiWithBackoff(`${url}?lat=${lat}&lon=${lon}&size=${bboxSize}&name=${encodeURIComponent(name)}${big ? '&big=1' : ''}`, {}, {
+      signal: ctrl.signal,
+      onRetry: (n, tries, wait) => {
+        const s = (wait / 1000).toFixed(1);
+        const msg = (blosm ? 'OSM/Blosm' : 'OSM') + ` request failed — retry ${n}/${tries - 1} in ${s} s`;
+        status(`Retrying (${n}/${tries - 1}) in ${s} s…`);
+        progress(msg);
+      }
+    });
+    hideToast();
     localStorage.setItem('bz-import-center', JSON.stringify({ lat, lon }));
-    const rot = importRotation();
     const rmsg = rot ? `, rotated ${rot}°` : '';
-    if (!confirm(`Import ${size}×${size} m: ${(m.blocks || []).length} blocks (${m.stats?.buildings || 0} buildings, ${m.stats?.streets || 0} streets${rmsg}).\n\nBlocks replace the current ones and spawn points are cleared. Continue?`)) {
+    const elev = m.stats?.elevation ? `\nTerrain elevation ${m.stats.elevation[0]}–${m.stats.elevation[1]} m.` : '';
+    if (!confirm(`Import ${size}×${size} m${rmsg}: ${(m.blocks || []).length} blocks (${m.stats?.buildings || 0} buildings, ${m.stats?.streets || 0} streets).${elev}\n\nBlocks replace the current ones and spawn points are cleared. Continue?`)) {
       $('impinfo').textContent = 'Cancelled';
       $('impdo').disabled = false;
       return;
     }
-    applyImported(rotateImported(m, rot), name);
+    const clipped = clipImported(rotateImported(m, rot), size / 2);
+    applyImported(clipped, name);
   } catch (e) {
-    $('impinfo').textContent = 'Import failed: ' + e.message;
-    toast('OSM import failed: ' + e.message, 5000);
+    hideToast();
+    if (e.name === 'AbortError') { status('Import cancelled'); $('impdo').disabled = false; return; }
+    status('Import failed: ' + e.message);
+    toast('Import failed: ' + e.message, 5000);
     $('impdo').disabled = false;
+  } finally {
+    if (impAbort === ctrl) impAbort = null;
   }
 }
 

@@ -38,18 +38,16 @@ function parseOverpass(text) {
 
 async function overpass(query) {
   const errs = [];
-  for (let round = 0; round < 2; round++) {
-    for (const url of OVERPASS) {
-      const host = new URL(url).host;
-      try {
-        return parseOverpass(await request(url, { method: 'POST', body: 'data=' + encodeURIComponent(query) }));
-      } catch (e) {
-        errs.push(`${host}: ${e.message}`);
-        if (round === 0) await new Promise(r => setTimeout(r, 800));
-      }
+  for (const url of OVERPASS) {
+    const host = new URL(url).host;
+    try {
+      return parseOverpass(await request(url, { method: 'POST', body: 'data=' + encodeURIComponent(query) }));
+    } catch (e) {
+      errs.push(`${host}: ${e.message}`);
     }
   }
   console.warn('[osm] overpass failures:', errs.join(' | '));
+  // one fast sweep of the mirrors only; the client retries with exponential backoff
   throw new Error('Overpass servers busy — try again in a minute or load a .osm/.json file');
 }
 
@@ -483,7 +481,7 @@ function osmToMapFromJson(osm, { name, size } = {}) {
   return osmToMap(osm, { bbox, name, size: Math.min(2000, Math.round(span)) });
 }
 
-async function fetchOsmMap({ lat, lon, size = 150, name }) {
+async function fetchOsmData({ lat, lon, size = 150 }) {
   const half = size / 2;
   const dLat = half / M_PER_DEG_LAT;
   const dLon = half / (M_PER_DEG_LAT * Math.cos(lat * Math.PI / 180));
@@ -495,10 +493,60 @@ async function fetchOsmMap({ lat, lon, size = 150, name }) {
     out tags geom;
     (relation["building"](${b}); relation["building:part"](${b}););
     out geom;`;
-  const osm = await overpass(q);
+  return { osm: await overpass(q), bbox };
+}
+
+async function fetchOsmMap({ lat, lon, size = 150, name }) {
+  const { osm, bbox } = await fetchOsmData({ lat, lon, size });
   const map = osmToMap(osm, { bbox, name, size });
   map.size = Math.round(size);
   return map;
+}
+
+const xmlEsc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// Overpass JSON (out geom) -> .osm XML that Blosm can read
+function osmToXml(osm) {
+  let nextNode = 2000000000, nextWay = 1500000000;
+  const nodes = new Map(), nodeXml = [], wayXml = [], relXml = [], seenWays = new Set();
+  const nodeId = (lat, lon) => {
+    const key = lat.toFixed(7) + ',' + lon.toFixed(7);
+    let id = nodes.get(key);
+    if (id === undefined) {
+      id = nextNode++;
+      nodes.set(key, id);
+      nodeXml.push(`<node id="${id}" lat="${lat}" lon="${lon}"/>`);
+    }
+    return id;
+  };
+  const tagsXml = tags => Object.entries(tags || {}).map(([k, v]) => `<tag k="${xmlEsc(k)}" v="${xmlEsc(v)}"/>`).join('');
+  const addWay = (id, geom, tags) => {
+    const pts = (geom || []).filter(Boolean);
+    if (pts.length < 2) return null;
+    const wid = id || nextWay++;
+    if (seenWays.has(wid)) return wid;
+    seenWays.add(wid);
+    wayXml.push(`<way id="${wid}">${pts.map(p => `<nd ref="${nodeId(p.lat, p.lon)}"/>`).join('')}${tagsXml(tags)}</way>`);
+    return wid;
+  };
+  for (const el of osm.elements || []) {
+    if (el.type === 'node' && Number.isFinite(el.lat)) nodeId(el.lat, el.lon);
+    else if (el.type === 'way') addWay(el.id, el.geometry, el.tags);
+  }
+  for (const el of osm.elements || []) {
+    if (el.type !== 'relation' || !Array.isArray(el.members)) continue;
+    const members = [];
+    for (const m of el.members) {
+      if (m.type === 'way') {
+        const wid = addWay(m.ref, m.geometry, null);
+        if (wid) members.push(`<member type="way" ref="${wid}" role="${xmlEsc(m.role || 'outer')}"/>`);
+      } else if (m.type === 'node' && m.lat !== undefined) {
+        members.push(`<member type="node" ref="${nodeId(m.lat, m.lon)}" role="${xmlEsc(m.role || '')}"/>`);
+      }
+    }
+    if (members.length) relXml.push(`<relation id="${el.id || nextWay++}">${members.join('')}${tagsXml(el.tags)}</relation>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<osm version="0.6" generator="zumbi-blocks">\n${nodeXml.join('\n')}\n${wayXml.join('\n')}\n${relXml.join('\n')}\n</osm>`;
 }
 
 async function geocode(q) {
@@ -506,4 +554,4 @@ async function geocode(q) {
   return JSON.parse(await request(url));
 }
 
-module.exports = { fetchOsmMap, geocode, osmToMap, osmToMapFromJson, bboxOf, projector };
+module.exports = { fetchOsmData, fetchOsmMap, geocode, osmToMap, osmToMapFromJson, osmToXml, bboxOf, projector };

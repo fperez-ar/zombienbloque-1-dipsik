@@ -16,7 +16,8 @@
   button.primary { background: #2f7d4f; border-color: #3d9b63; }
   button.danger { background: #6a2530; border-color: #8d3040; }
   #mname { width: 170px; } #msize { width: 80px; }
-  #status { margin-left: auto; opacity: .75; font-size: 12px; }
+  #status { margin-left: auto; opacity: .75; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #playbtns { display: flex; gap: 8px; flex: none; }
   #left { position: absolute; left: 10px; top: 58px; display: flex; flex-direction: column; gap: 6px; z-index: 2; width: 92px; }
   .tool { text-align: left; padding: 8px; }
   .tool.on { background: #2f5f9b; border-color: #6ea8e0; }
@@ -46,6 +47,13 @@
   .panel .foot .spacer { margin-right: auto; opacity: .7; font-size: 12px; }
   #imp-wrap { position: relative; }
   #imp { display: block; border-radius: 6px; cursor: crosshair; }
+  #imp-tools { position: absolute; top: 8px; left: 8px; display: flex; gap: 6px; z-index: 2; }
+  #imp-tools button { padding: 5px 9px; background: rgba(18,25,36,.9); border-color: #33445c; }
+  #imp-tools button.on { background: #2f5f9b; border-color: #6ea8e0; }
+  #imp-zoombar { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 6px; z-index: 2; background: rgba(18,25,36,.9); border: 1px solid #33445c; border-radius: 6px; padding: 4px 8px; }
+  #imp-zoombar button { padding: 2px 9px; }
+  #imp-zoombar input[type=range] { width: 150px; padding: 0; background: transparent; border: 0; }
+  #imp-zoombar span { font-size: 11px; opacity: .7; width: 30px; text-align: right; }
   #imp-search { display: flex; gap: 8px; margin-bottom: 8px; }
   #imp-search input { flex: 1; }
   #geo { position: absolute; top: 46px; left: 0; right: 0; background: #16202e; border: 1px solid #2c3a4f; border-radius: 6px; z-index: 2; max-height: 220px; overflow: auto; }
@@ -79,8 +87,11 @@
   <button id="btn-undo" title="Ctrl+Z">Undo</button>
   <button id="btn-redo" title="Ctrl+Shift+Z">Redo</button>
   <button id="btn-save" class="primary">Save</button>
-  <button id="btn-play">▶ Play</button>
   <span id="status"></span>
+  <span id="playbtns">
+    <button id="btn-playmap" title="Save, set as active map, open the game">▶ Play this map</button>
+    <button id="btn-play">▶ Play</button>
+  </span>
 </div>
 
 <div id="left">
@@ -98,7 +109,7 @@
 </div>
 
 <div id="insp"></div>
-<div id="toast"></div>
+<div id="toast"><span id="toastmsg"></span><button id="toastcancel" hidden>Cancel</button></div>
 
 <div id="modal">
   <div class="panel" id="panel">
