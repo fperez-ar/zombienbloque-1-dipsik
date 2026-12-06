@@ -184,6 +184,26 @@ function makeBlocky({ skin, shirt, pants }) {
   part(.5, .5, .5, skin, 0, 1.9, 0);
   return g;
 }
+function makeBird({ body, wing, beak }) {
+  const g = new THREE.Group();
+  const part = (w, h, d, color, x, y, z, parent) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), lambert(color));
+    m.position.set(x, y, z); (parent || g).add(m); return m;
+  };
+  part(.34, .30, .60, body, 0, 0, 0);
+  part(.26, .24, .24, body, 0, .10, -.38);
+  part(.13, .08, .16, beak, 0, .06, -.57);
+  part(.05, .05, .04, '#f4f1dd', .085, .18, -.47);
+  part(.05, .05, .04, '#f4f1dd', -.085, .18, -.47);
+  part(.20, .07, .26, wing, 0, .04, .37);
+  g.wings = [-1, 1].map(side => {
+    const piv = new THREE.Group();
+    piv.position.set(side * .17, .05, -.02); g.add(piv);
+    part(.62, .05, .32, wing, side * .31, 0, 0, piv);
+    return piv;
+  });
+  return g;
+}
 function label(text) {
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
   const g = cv.getContext('2d'); g.font = 'bold 36px sans-serif'; g.textAlign = 'center';
@@ -200,6 +220,14 @@ function animateWalk(e, dt) {
   const amp = moved > 0.002 ? 0.8 : 0;
   e.mesh.legL.rotation.x = Math.sin(e.phase) * amp;
   e.mesh.legR.rotation.x = -Math.sin(e.phase) * amp;
+}
+function animateBird(e, dt, vy) {
+  const pitch = Math.max(-.7, Math.min(.7, vy * .10));
+  e.mesh.rotation.x += (pitch - e.mesh.rotation.x) * Math.min(1, 8 * dt);
+  e.phase += dt * (6 + Math.abs(vy) * 1.6);
+  const flap = Math.sin(e.phase) * .55;
+  e.mesh.wings[0].rotation.z = -flap;
+  e.mesh.wings[1].rotation.z = flap;
 }
 
 // ---------- snapshot handling ----------
@@ -538,11 +566,18 @@ function frame(now) {
   for (const e of zombies.values()) {
     e.mesh.position.x += (e.tx - e.mesh.position.x) * k;
     e.mesh.position.z += (e.tz - e.mesh.position.z) * k;
+    const y0 = e.mesh.position.y;
+    const targetY = e.fly && e.ty != null ? e.ty : terrainHeight(e.tx, e.tz);
+    e.mesh.position.y += (targetY - y0) * k;
     e.mesh.rotation.y += wrapAngle(e.tr - e.mesh.rotation.y) * k;
-    animateWalk(e, dt);
+    if (e.fly) animateBird(e, dt, (e.mesh.position.y - y0) / Math.max(dt, 1e-3));
+    else animateWalk(e, dt);
   }
   const t = now / 1000;
-  for (const e of pickups.values()) { e.mesh.rotation.y = t * 2; e.mesh.children[0].position.y = Math.sin(t * 3) * .15; }
+  for (const e of pickups.values()) {
+    e.mesh.position.y = terrainHeight(e.mesh.position.x, e.mesh.position.z) + .9;
+    e.mesh.rotation.y = t * 2; e.holder.position.y = Math.sin(t * 3) * .15;
+  }
   for (let i = bursts.length - 1; i >= 0; i--) {
     const b = bursts[i]; b.life -= dt; b.v.y -= 15 * dt; b.m.position.addScaledVector(b.v, dt);
     if (b.life <= 0) { scene.remove(b.m); bursts.splice(i, 1); }

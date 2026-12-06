@@ -374,7 +374,12 @@ function pickType() {
   const n = game.n, r = Math.random();
   const tank = n >= 3 ? Math.min(0.04 * (n - 2), 0.2) : 0;
   const fast = n >= 2 ? Math.min(0.06 * (n - 1), 0.35) : 0;
-  return r < tank ? 'tank' : r < tank + fast ? 'fast' : 'normal';
+  const bird = n >= 2 ? Math.min(0.08 + 0.03 * (n - 2), 0.28) : 0;
+  return r < tank ? 'tank' : r < tank + fast ? 'fast' : r < tank + fast + bird ? 'bird' : 'normal';
+}
+function flyAlt(cfg) {
+  const a = num(cfg.altMin, 7), b = Math.max(a, num(cfg.altMax, 12));
+  return a + Math.random() * (b - a);
 }
 function zombieSpawnPos() {
   const list = map.zombieSpawns;
@@ -390,6 +395,12 @@ function spawnZombie() {
   const s = zombieSpawnPos();
   const maxHp = (40 + 8 * game.n) * (cfg.hp || 1);
   const z = { id: nextId++, type, x: s.x, z: s.z, r: 0, hp: maxHp, maxHp, last: 0 };
+  if (cfg.fly) {
+    z.y = heightAt(map.terrain, s.x, s.z) + flyAlt(cfg);
+    z.cruise = z.y;
+    z.mode = 'climb';
+    z.timer = 1 + Math.random() * 2;
+  }
   zombies.set(z.id, z);
 }
 
@@ -470,10 +481,18 @@ function shoot(p, m) {
       if (t >= 0 && t < best) best = t;
     }
     for (const z of zombies.values()) {
-      const s = (items.zombies[z.type] || {}).scale || 1, hw = 0.35 * s, hh = 0.25 * s;
-      const th = rayBox(o, d, [z.x - hh, 1.4 * s, z.z - hh], [z.x + hh, 1.9 * s, z.z + hh]);
+      const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
+      const zy = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+      if (cfg.fly) {
+        const hw = 0.5 * s, hh = 0.3 * s;
+        const tb = rayBox(o, d, [z.x - hw, zy - hh, z.z - hw], [z.x + hw, zy + hh, z.z + hw]);
+        if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
+        continue;
+      }
+      const hw = 0.35 * s, hh = 0.25 * s;
+      const th = rayBox(o, d, [z.x - hh, zy + 1.4 * s, z.z - hh], [z.x + hh, zy + 1.9 * s, z.z + hh]);
       if (th >= 0 && th < best) { best = th; hit = z; head = true; }
-      const tb = rayBox(o, d, [z.x - hw, 0, z.z - hw], [z.x + hw, 1.4 * s, z.z + hw]);
+      const tb = rayBox(o, d, [z.x - hw, zy, z.z - hw], [z.x + hw, zy + 1.4 * s, z.z + hw]);
       if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
     }
     ends.push([r2(o[0] + d[0] * best), r2(o[1] + d[1] * best), r2(o[2] + d[2] * best)]);
@@ -536,6 +555,38 @@ function tick() {
     if (!target) continue;
     const dx = target.pos[0] - z.x, dz = target.pos[2] - z.z;
     const reach = 0.6 + 0.5 * cfg.scale;
+    if (cfg.fly) {
+      const g = heightAt(map.terrain, z.x, z.z);
+      const speed = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed;
+      const attackY = Math.max(g + 0.9, target.pos[1] + num(cfg.diveAlt, 1.4));
+      if (z.mode === 'dive') {
+        if (bd > reach * 0.6) {
+          const sp = speed * 1.15 * DT;
+          z.x += dx / bd * sp; z.z += dz / bd * sp;
+        }
+        z.y += (attackY - z.y) * Math.min(1, 3.5 * DT);
+        if (bd < reach && Math.abs(z.y - attackY) < 1.4 && now - z.last > 1100) {
+          z.last = now; hurt(target, cfg.damage);
+          z.mode = 'climb';
+          const lo = num(cfg.climbMin, 2), hi = Math.max(lo, num(cfg.climbMax, 6));
+          z.timer = lo + Math.random() * (hi - lo);
+          z.cruise = heightAt(map.terrain, z.x, z.z) + flyAlt(cfg);
+        }
+      } else {
+        z.timer -= DT;
+        z.y += (z.cruise - z.y) * Math.min(1, 2.2 * DT);
+        if (bd > 2) {
+          const sp = speed * 0.45 * DT;
+          z.x += dx / bd * sp; z.z += dz / bd * sp;
+        }
+        if (z.timer <= 0) z.mode = 'dive';
+      }
+      z.y = Math.max(g + 0.9, z.y);
+      z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
+      z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
+      z.r = Math.atan2(-dx, -dz);
+      continue;
+    }
     if (bd > reach * 0.8) {
       const sp = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * DT;
       z.x += dx / bd * sp; z.z += dz / bd * sp;
@@ -567,7 +618,11 @@ function tick() {
     t: 'snap',
     w: { n: game.n, state: game.state, timer: Math.ceil(game.timer), left: game.toSpawn + zombies.size, map: map.name },
     p: [...players.values()].map(p => [p.id, p.name, r2(p.pos[0]), r2(p.pos[1]), r2(p.pos[2]), r2(p.yaw), r2(p.pitch), p.alive ? 1 : 0, p.cur, p.score, p.kills]),
-    z: [...zombies.values()].map(z => [z.id, z.type, r2(z.x), r2(z.z), r2(z.r), Math.round(z.hp), Math.round(z.maxHp)]),
+    z: [...zombies.values()].map(z => {
+      const a = [z.id, z.type, r2(z.x), r2(z.z), r2(z.r), Math.round(z.hp), Math.round(z.maxHp)];
+      if (z.y !== undefined) a.push(r2(z.y));
+      return a;
+    }),
     k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)])
   });
   for (const p of players.values()) {
