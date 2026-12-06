@@ -600,11 +600,13 @@ function shoot(p, m) {
   const mult = now < gfx.dmgUntil ? gfx.dmgMult : 1;
   if (w.projectile) {
     const speed = num(w.projectileSpeed, 22);
+    // Life defaults to the configured range so `range` governs projectiles too.
+    const life = num(w.projectileLife, speed > 0 ? num(w.range, 200) / speed : 8);
     rockets.push({
       id: nextId++, owner: p.id, x: o[0] + fwd[0] * 0.7, y: o[1] + fwd[1] * 0.7, z: o[2] + fwd[2] * 0.7,
       vx: fwd[0] * speed, vy: fwd[1] * speed, vz: fwd[2] * speed,
       damage: w.damage * mult, radius: num(w.radius, 5.5), color: w.color || '#ff7a3d',
-      life: num(w.projectileLife, 8)
+      life
     });
     broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
     return;
