@@ -70,6 +70,11 @@ WOOD = lambda: mat('wood', '#6d4a2e', 0.05, 0.75)
 GLASS = lambda: mat('glass', '#8fe6ff', 0.1, 0.1, emit='#3fc4e8', strength=2.0)
 BRASS = lambda: mat('brass', '#c9a227', 0.8, 0.35)
 ACC = lambda hexcol: mat('accent_' + hexcol.strip('#'), hexcol, 0.5, 0.35)
+WOOD_PLANK = lambda: mat('wood_plank', '#8b5f38', 0.05, 0.78)
+WOOD_DARK = lambda: mat('wood_dark', '#5d4023', 0.05, 0.82)
+STEEL = lambda: mat('wire_steel', '#9aa4ad', 0.7, 0.4)
+STEEL_DARK = lambda: mat('wire_steel_dark', '#5b636b', 0.7, 0.45)
+BARB = lambda: mat('wire_barb', '#c7ced4', 0.8, 0.3)
 
 def finish(name):
     bpy.ops.object.select_all(action='DESELECT')
@@ -353,8 +358,61 @@ def drop_upgrade():
     box((0, .098, -.045), (.055, .022, .05), B)
 
 
+def barricade_wood():
+    """Wood barricade. Nominal 3.4 wide x 2.2 high, base Z=0, front -Y."""
+    for sx in (-1, 1):
+        box((sx * 1.56, 0, 1.1), (.22, .22, 2.2), WOOD_DARK())        # posts
+        box((sx * 1.5, .1, .07), (.34, .85, .14), WOOD_DARK())        # feet
+    for i in range(6):                                                  # vertical planks
+        x = -1.3 + i * .52
+        box((x, -.01, 1.0), (.44, .09, 1.55), WOOD_PLANK() if i % 2 else WOOD())
+    for z in (.45, 1.65):
+        box((0, -.1, z), (3.0, .1, .14), WOOD_DARK())                  # rails
+    box((0, 0, 2.1), (3.36, .2, .16), WOOD_DARK())                     # cap
+    box((0, -.22, 1.05), (2.8, .09, .17), WOOD_DARK(), (0, .5, 0))     # diagonal brace
+    for sx in (-1, 1):                                                 # cap nails
+        cyl((sx * 1.52, 0, 2.22), .028, .06, BRASS(), axis='Z', verts=6)
+
+
+def barricade_wire():
+    """Steel mesh barricade. Nominal 3.4 wide x 2.2 high, base Z=0, front -Y."""
+    S, SD = STEEL(), STEEL_DARK()
+    for sx in (-1, 1):
+        cyl((sx * 1.6, 0, 1.1), .06, 2.2, S, axis='Z', verts=8)        # posts
+        box((sx * 1.6, 0, .05), (.24, .6, .1), SD)                     # post feet
+    cyl((0, 0, 2.16), .05, 3.3, S, axis='X', verts=8)                  # top rail
+    cyl((0, 0, .38), .04, 3.26, S, axis='X', verts=8)                  # bottom rail
+    for i in range(13):                                                # vertical wires
+        box((-1.5 + i * .25, 0, 1.27), (.025, .025, 1.74), S)
+    for i in range(7):                                                 # horizontal wires
+        box((0, 0, .5 + i * .25), (3.24, .025, .025), S)
+    for x in (-1.05, 0, 1.05):                                         # razor coil
+        torus((x, 0, 2.3), .15, .018, BARB(), rot=(0, math.pi / 2, 0), major_seg=10, minor_seg=4)
+    for sx in (-1, 1):                                                 # corner brackets
+        box((sx * 1.47, 0, 2.02), (.14, .14, .28), SD)
+        box((sx * 1.47, 0, .3), (.14, .14, .24), SD)
+
+
+def hammer(accent):
+    """Sledgehammer: wooden haft, steel head. Handle points +Y, head across X."""
+    A = ACC(accent)
+    S = mat('hammer_steel', '#555c63', 0.8, 0.35)
+    SL = mat('hammer_steel_light', '#7d858d', 0.8, 0.3)
+    box((0, -.02, 0), (.05, .92, .05), WOOD())                 # haft
+    box((0, -.44, 0), (.062, .16, .062), GRIP())               # butt wrap
+    box((0, .08, 0), (.056, .06, .056), A)                     # accent band
+    box((0, .13, 0), (.054, .03, .054), DARK())                # band edge
+    cyl((0, .30, 0), .046, .10, DARK())                        # collar
+    cyl((0, .375, 0), .075, .30, S, axis='X', verts=8)         # head
+    box((0, .375, 0), (.315, .062, .105), DARK())              # head band
+    for sx in (-1, 1):
+        cyl((sx * .165, .375, 0), .088, .05, SL, axis='X', verts=8)   # striking face
+        cyl((sx * .192, .375, 0), .06, .012, S, axis='X', verts=8)    # face bevel
+
+
 WEAPONS = {
     'pistol': (pistol, '#c0c0c0'),
+    'hammer': (hammer, '#c8a15a'),
     'smg': (smg, '#7fd6ff'),
     'shotgun': (shotgun, '#ffb04a'),
     'rifle': (rifle, '#8affa0'),
@@ -369,6 +427,9 @@ PICKUPS = {'medkit': medkit, 'ammo_box': ammo_box, 'double_damage': double_damag
            'wave_modifier': wave_modifier, 'speed_upgrade': speed_upgrade,
            'health_upgrade': health_upgrade, 'drop_upgrade': drop_upgrade}
 for name, fn in PICKUPS.items():
+    clear(); fn(); finish(name)
+
+for name, fn in {'barricade_wood': barricade_wood, 'barricade_wire': barricade_wire}.items():
     clear(); fn(); finish(name)
 
 # lay everything out for a preview render

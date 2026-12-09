@@ -68,7 +68,7 @@ addEventListener('resize', () => {
 const lambert = c => new THREE.MeshLambertMaterial({ color: c });
 
 // ---------- low-poly models ----------
-const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket', 'rocket_proj', 'medkit', 'ammo_box', 'double_damage', 'invulnerability', 'bullet_time', 'moon_gravity', 'wave_modifier', 'speed_upgrade', 'health_upgrade', 'drop_upgrade', 'nuke'];
+const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'hammer', 'rocket', 'rocket_proj', 'medkit', 'ammo_box', 'double_damage', 'invulnerability', 'bullet_time', 'moon_gravity', 'wave_modifier', 'speed_upgrade', 'health_upgrade', 'drop_upgrade', 'nuke', 'barricade_wood', 'barricade_wire'];
 const assets = {};
 const matCache = new Map();
 function gameMat(src) {
@@ -89,12 +89,17 @@ function prep(root) {
 }
 function weaponProp(name, scale = 1) {
   let m;
-  const src = items?.weapons?.[name]?.model || name;
-  if (assets[src]) m = assets[src].clone(true);
-  else if (name === 'barricade') {
-    const w = items?.weapons?.barricade || {};
+  const def = items?.weapons?.[name] || {};
+  const src = def.model || name;
+  if (assets[src]) {
+    m = assets[src].clone(true);
+    if (def.place) { // barricade GLBs are world-sized: shrink uniformly for the hand/pickup
+      const b = new THREE.Box3().setFromObject(m), s = b.getSize(new THREE.Vector3());
+      m.scale.multiplyScalar(.7 / Math.max(s.x, s.y, s.z, 1e-6));
+    }
+  } else if (def.place) {
     m = new THREE.Group();
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(.34, .26, .07), lambert(w.color || '#b07a3f'));
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(.34, .26, .07), lambert(def.color || '#b07a3f'));
     panel.position.y = .13; m.add(panel);
     for (const sx of [-1, 1]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(.05, .34, .1), lambert('#5d4023'));
@@ -106,6 +111,15 @@ function weaponProp(name, scale = 1) {
   }
   m.scale.multiplyScalar(scale);
   return m;
+}
+// Scale an object so its bounding box exactly matches (sx, sy, sz); center X/Z, base at Y=0.
+function fitBox(obj, sx, sy, sz) {
+  obj.position.set(0, 0, 0); obj.scale.set(1, 1, 1);
+  const b = new THREE.Box3().setFromObject(obj), s = b.getSize(new THREE.Vector3());
+  obj.scale.set(sx / Math.max(s.x, 1e-6), sy / Math.max(s.y, 1e-6), sz / Math.max(s.z, 1e-6));
+  b.setFromObject(obj);
+  obj.position.set(-(b.min.x + b.max.x) / 2, -b.min.y, -(b.min.z + b.max.z) / 2);
+  return obj;
 }
 function pickupProp(item) {
   const src = items?.weapons?.[item] ? item : (assets[item] ? item : null);
@@ -422,18 +436,25 @@ function addTracer(from, to) {
 }
 const NEG_Z = new THREE.Vector3(0, 0, -1);
 function makeBarricade(key) {
-  const w = items?.weapons?.[key] || {};
-  const bw = +w.w || 3.4, bd = +w.d || 0.55, bh = +w.h || 2.2;
+  const def = items?.weapons?.[key] || {};
+  const bw = +def.w || 3.4, bd = +def.d || 0.55, bh = +def.h || 2.2;
   const g = new THREE.Group();
-  const wood = lambert(w.color || '#b07a3f'), dark = lambert('#5d4023');
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(bw, bh * .82, bd), wood);
-  panel.position.y = bh * .41; g.add(panel);
-  for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(.22, bh, .22), dark);
-    post.position.set(sx * (bw / 2 - .11), bh / 2, 0); g.add(post);
+  const model = def.model || key;
+  if (assets[model]) {
+    const m = assets[model].clone(true);
+    fitBox(m, bw, bh, bd);
+    g.add(m);
+  } else {
+    const wood = lambert(def.color || '#b07a3f'), dark = lambert('#5d4023');
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(bw, bh * .82, bd), wood);
+    panel.position.y = bh * .41; g.add(panel);
+    for (const sx of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(.22, bh, .22), dark);
+      post.position.set(sx * (bw / 2 - .11), bh / 2, 0); g.add(post);
+    }
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(bw, .16, bd + .14), dark);
+    cap.position.y = bh + .08; g.add(cap);
   }
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(bw, .16, bd + .14), dark);
-  cap.position.y = bh + .08; g.add(cap);
   const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x7dff9e, depthTest: true, depthWrite: false }));
   bar.center.set(0, .5); bar.position.set(-bw * .3, bh + .5, 0); bar.scale.set(bw * .6, .12, 1); g.add(bar);
   return { mesh: g, bar, block: null };

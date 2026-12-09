@@ -78,9 +78,14 @@
       "weight": 5
     },
     {
-      "item": "barricade",
+      "item": "barricade_wood",
       "minWave": 1,
-      "weight": 10
+      "weight": 7
+    },
+    {
+      "item": "barricade_wire",
+      "minWave": 2,
+      "weight": 5
     }
   ]
 }

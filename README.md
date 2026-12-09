@@ -215,8 +215,11 @@ solid block; aiming at a wall drops the barricade on the ground in front of it.
 A barricade is solid world geometry: it blocks players, zombies, bullets and
 rockets, and zombies behind it melee it until it breaks. `hp` is the barricade
 health; `w`, `d` and `h` are its size in meters; `placeRange` is the maximum
-placement distance. `color` tints the wood. `barricade` is the built-in example
-and drops from the drop table like any weapon.
+placement distance. `color` tints the barricade. Two types are built in:
+`barricade_wood` (`hp` 400) and `barricade_wire` (`hp` 480, 20% more), which
+also has `thorns`: a zombie that melees it takes that much damage per hit
+(9, half of the pistol damage; the value is stored, not read from the pistol).
+Both drop from the drop table like any weapon.
 
 Barricades last until they are destroyed or the game restarts. The server sends
 their positions and health percentage in the snapshot; the client draws a health

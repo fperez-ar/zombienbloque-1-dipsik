@@ -969,6 +969,7 @@ const FIELD_HINTS = {
     place: 'Firing this weapon places a barricade in the world instead of shooting.',
     placeRange: 'Maximum placement distance in meters.',
     hp: 'Barricade health.',
+    thorns: 'Damage a zombie takes each time it melees this barricade.',
     w: 'Barricade width in meters.',
     d: 'Barricade thickness in meters.',
     h: 'Barricade height in meters.'

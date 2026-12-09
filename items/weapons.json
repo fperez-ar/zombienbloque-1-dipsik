@@ -114,7 +114,7 @@
     "startAmmo": 2,
     "projectileGravity": 4.5
   },
-  "barricade": {
+  "barricade_wood": {
     "auto": false,
     "adsTime": 0.18,
     "color": "#b07a3f",
@@ -124,7 +124,7 @@
     "hp": 400,
     "len": 0.65,
     "maxAmmo": 6,
-    "name": "Barricade",
+    "name": "Wood barricade",
     "pellets": 1,
     "pitch": 180,
     "place": true,
@@ -133,5 +133,26 @@
     "spread": 0,
     "startAmmo": 3,
     "w": 3.4
+  },
+  "barricade_wire": {
+    "auto": false,
+    "adsTime": 0.18,
+    "color": "#9aa4ad",
+    "damage": 0,
+    "d": 0.45,
+    "h": 2.2,
+    "hp": 480,
+    "len": 0.65,
+    "maxAmmo": 6,
+    "name": "Wire barricade",
+    "pellets": 1,
+    "pitch": 180,
+    "place": true,
+    "placeRange": 14,
+    "rate": 1.5,
+    "spread": 0,
+    "startAmmo": 3,
+    "w": 3.4,
+    "thorns": 9
   }
 }

@@ -388,7 +388,10 @@ function placeBarricade(p, w, o, fwd, yaw) {
   const id = nextId++;
   const hp = Math.max(1, num(w.hp, 300));
   const block = barricadeBlock(w, id, r2(x), r2(z), rot, r2(y));
-  barricades.set(id, { id, key: p.cur, block, hp, maxHp: hp, color: w.color || '#b07a3f' });
+  barricades.set(id, {
+    id, key: p.cur, block, hp, maxHp: hp, color: w.color || '#b07a3f',
+    owner: p.id, thorns: Math.max(0, num(w.thorns, 0))
+  });
   obstacles.push(block);
   broadcast({ t: 'placed', id, key: p.cur, x: r2(x), y: r2(y), z: r2(z), rot, color: w.color || '#b07a3f' });
   return true;
@@ -971,7 +974,15 @@ function tick() {
     z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
     z.r = Math.atan2(-dx, -dz);
     if (hittingBarricade) {
-      if (now - z.last > 1000 / bt) { z.last = now; damageBarricade(blk, cfg.damage || 8); }
+      if (now - z.last > 1000 / bt) {
+        z.last = now;
+        damageBarricade(blk, cfg.damage || 8);
+        // Spiked wire hurts the zombie that melees it (fixed value, not derived from guns).
+        if (blk.thorns > 0) {
+          z.hp -= blk.thorns;
+          if (z.hp <= 0) killZombie(z, players.get(blk.owner), false);
+        }
+      }
     } else if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000 / bt) { z.last = now; hurt(target, cfg.damage, zombieLabel(z)); }
   }
 

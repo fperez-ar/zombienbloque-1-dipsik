@@ -122,11 +122,18 @@
     "type": "weapon",
     "weapon": "homing"
   },
-  "barricade": {
+  "barricade_wood": {
     "ammo": 2,
     "color": "#b07a3f",
-    "label": "Barricade",
+    "label": "Wood barricade",
     "type": "weapon",
-    "weapon": "barricade"
+    "weapon": "barricade_wood"
+  },
+  "barricade_wire": {
+    "ammo": 2,
+    "color": "#9aa4ad",
+    "label": "Wire barricade",
+    "type": "weapon",
+    "weapon": "barricade_wire"
   }
 }
