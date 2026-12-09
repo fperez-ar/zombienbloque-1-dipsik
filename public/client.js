@@ -1097,18 +1097,21 @@ function openPause() {
   releaseLock();
   camera.fov = settings.fov; camera.updateProjectionMatrix();
   for (const k in keys) keys[k] = false;
+  tStickEnd(); tLookId = null;
   $('pause').classList.add('show');
   $('hint').style.display = 'none';
+  applyTouchUi();
   document.exitPointerLock?.();
 }
 function closePause() {
   if (!paused) return;
   paused = false; rebinding = null;
   for (const id of ['pause', 'settings', 'confirm']) $(id).classList.remove('show');
+  applyTouchUi();
   if (!joined) return;
   $('hint').style.display = 'none';
   try { renderer.domElement.requestPointerLock?.()?.catch?.(() => {}); } catch {}
-  setTimeout(() => { if (joined && !paused && !document.pointerLockElement) $('hint').style.display = 'block'; }, 400);
+  setTimeout(() => { if (joined && !paused && !settings.touch && !document.pointerLockElement) $('hint').style.display = 'block'; }, 400);
 }
 function togglePause() { paused ? closePause() : openPause(); }
 function exitGame() {
