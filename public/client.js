@@ -410,7 +410,7 @@ function onSnap(m) {
       const barY = horse ? 2.95 : fly ? 1.0 : 2.3;
       const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xff3b3b, depthTest: true, depthWrite: false }));
       bar.center.set(0, .5); bar.position.set(-.5, barY, 0); bar.scale.set(1, .1, 1); mesh.add(bar);
-      mesh.position.set(x, fly && Number.isFinite(y) ? y : terrainHeight(x, z), z); scene.add(mesh);
+      mesh.position.set(x, Number.isFinite(y) ? y : terrainHeight(x, z), z); scene.add(mesh);
       e = { mesh, bar, barY, fly, horse, mode, phase: Math.random() * 6, lx: x, lz: z, color: cfg.color }; zombies.set(id, e);
     }
     e.mode = mode;
@@ -1197,7 +1197,7 @@ function frame(now) {
     e.mesh.position.x += (e.tx - e.mesh.position.x) * k;
     e.mesh.position.z += (e.tz - e.mesh.position.z) * k;
     const y0 = e.mesh.position.y;
-    const targetY = e.fly && Number.isFinite(e.ty) ? e.ty : terrainHeight(e.tx, e.tz);
+    const targetY = Number.isFinite(e.ty) ? e.ty : terrainHeight(e.tx, e.tz);
     e.mesh.position.y += (targetY - y0) * k;
     e.mesh.rotation.y += wrapAngle(e.tr - e.mesh.rotation.y) * k;
     const stun = e.stun > 0 && !e.fly;

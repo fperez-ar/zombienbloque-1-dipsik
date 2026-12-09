@@ -161,6 +161,12 @@ A horse type is any entry with `"behavior": "charge"` plus these fields:
 The server sends the altitude and behavior mode of enemies in the snapshot; the
 client animates the wing flap, the horse gallop and the rear-up.
 
+Enemy behaviour is a state machine in `src/zombies.js`. Walkers use `chase`,
+`attack` and `siege` (melee a barricade). Birds use `climb` and `dive`. Chargers
+use `approach`, `flee`, `windup`, `charge` and `pause`. `server.js` calls
+`stepZombie(z, env)` for each enemy and injects map helpers, live players and
+barricades through `env`. The current state is stored in `z.mode`.
+
 ## Items and drops
 
 **Items & drops…** edits the `items/` files for every map: weapon stats (`weapons.json`), zombie

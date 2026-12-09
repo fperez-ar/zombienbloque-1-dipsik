@@ -7,6 +7,7 @@ const { WebSocketServer } = require('ws');
 const { fetchOsmData, fetchOsmMap, geocode, osmToMap, osmToMapFromJson, osmToXml } = require('./osm');
 const { buildTerrain, heightAt } = require('./terrain');
 const { buildAccurateBuildings } = require('./blosm');
+const { stepZombie, flyAlt } = require('./src/zombies');
 
 const PORT = +process.env.PORT || 3000;
 const LOG_LEVEL = (process.env.LOG_LEVEL || 'info').toLowerCase();
@@ -245,6 +246,7 @@ function applyMapFile(id) {
   if (!m) return false;
   map = m;
   obstacles.length = 0; obstacles.push(...map.blocks);
+  resetGrid();
   arena = map.size / 2;
   resetGame();
   broadcast({ t: 'map', map, arena, obstacles, spawn: map.playerSpawns[0] || { x: 0, z: 0 } });
@@ -424,6 +426,210 @@ function pushOut(o, r) {
   }
 }
 
+/* ---------------- walkers: ground height + rudimentary pathing ----------------
+   Zombies sample the highest walkable surface under them (terrain, a stairs
+   ramp or a generated interior floor) and steer around solid blocks instead
+   of rubbing along the first wall they meet. */
+let obstacleGrid = null;
+function resetGrid() { obstacleGrid = null; }
+function buildGrid() {
+  obstacleGrid = new Map();
+  for (const b of obstacles) {
+    if (b.solid === false) continue;
+    const rad = Math.hypot(b.w, b.d) / 2;
+    const i0 = Math.floor((b.x - rad) / GRID_CELL), i1 = Math.floor((b.x + rad) / GRID_CELL);
+    const j0 = Math.floor((b.z - rad) / GRID_CELL), j1 = Math.floor((b.z + rad) / GRID_CELL);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const k = i + ',' + j;
+      let a = obstacleGrid.get(k);
+      if (!a) { a = []; obstacleGrid.set(k, a); }
+      a.push(b);
+    }
+  }
+}
+const nearBuf = [];
+function nearBlocks(x, z) {
+  if (!obstacleGrid) buildGrid();
+  nearBuf.length = 0;
+  const a = obstacleGrid.get(Math.floor(x / GRID_CELL) + ',' + Math.floor(z / GRID_CELL));
+  if (a) for (const b of a) if (!nearBuf.includes(b)) nearBuf.push(b);
+  return nearBuf;
+}
+function stairTopAt(b, x, z) {
+  const [lx, lz] = toLocal(b, x, z);
+  if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) return -Infinity;
+  return blockBaseY(b) + b.h * (0.5 - lz / b.d);   // model rises toward local -Z
+}
+function interiorTopAt(b, x, z, lim) {
+  const c = shellOf(b);
+  if (!c || !c.surf) return -Infinity;
+  const [lx, lz] = toLocal(b, x, z);
+  const base = blockBaseY(b);
+  let best = -Infinity;
+  for (const [x0, x1, z0, z1, hy] of c.surf.slabs) {
+    if (lx < x0 || lx > x1 || lz < z0 || lz > z1) continue;
+    const h = base + hy;
+    if (h <= lim && h > best) best = h;
+  }
+  const oz = c.surf.oy;
+  if (Math.abs(lz - oz) <= c.surf.id) for (const r of c.surf.ramps) {
+    if (lx < r.x0 || lx > r.x1) continue;
+    const t = Math.max(0, Math.min(1, (lz - oz + c.surf.id) / (2 * c.surf.id)));
+    const h = base + r.y0 + (r.y1 - r.y0) * t;
+    if (h <= lim && h > best) best = h;
+  }
+  return best;
+}
+function walkGround(x, z, y) {
+  let g = heightAt(map.terrain, x, z);
+  const lim = (Number.isFinite(y) ? y : g) + STEP_UP;
+  for (const b of nearBlocks(x, z)) {
+    if (b.solid === false || !b.model) continue;
+    const h = b.model === 'stairs' ? stairTopAt(b, x, z) : interiorTopAt(b, x, z, lim);
+    if (h > g && h <= lim) g = h;
+  }
+  return g;
+}
+function discHit(lx, lz, x0, x1, z0, z1, r) {
+  const px = Math.max(x0, Math.min(lx, x1)), pz = Math.max(z0, Math.min(lz, z1));
+  const dx = lx - px, dz = lz - pz;
+  return dx * dx + dz * dz < r * r;
+}
+// True when a walker disc at (x, z, y) overlaps a solid part of a block.
+function blockedAt(x, z, y, r) {
+  const lim = y + STEP_UP;
+  for (const b of nearBlocks(x, z)) {
+    if (b.solid === false) continue;
+    const base = blockBaseY(b);
+    const [lx, lz] = toLocal(b, x, z);
+    if (b.model === 'stairs') {
+      // the ramp itself is walkable; only its too-high part is a wall
+      const cx = Math.max(-b.w / 2, Math.min(lx, b.w / 2));
+      const cz = Math.max(-b.d / 2, Math.min(lz, b.d / 2));
+      if (base + b.h * (0.5 - cz / b.d) <= lim) continue;
+    }
+    const shell = shellOf(b);
+    if (shell) {
+      for (const [x0, x1, z0, z1, y0, y1] of shell.parts) {
+        if (y >= base + y1 - 0.05 || base + y0 > y + WALK_IN) continue;
+        if (discHit(lx, lz, x0, x1, z0, z1, r)) return true;
+      }
+    } else if (y < base + b.h - 0.05 && discHit(lx, lz, -b.w / 2, b.w / 2, -b.d / 2, b.d / 2, r)) return true;
+  }
+  return false;
+}
+function clearPath(x, z, ang, probe, r, y) {
+  const cx = Math.cos(ang), cz = Math.sin(ang);
+  return !blockedAt(x + cx * probe * .5, z + cz * probe * .5, y, r) &&
+         !blockedAt(x + cx * probe, z + cz * probe, y, r);
+}
+// Probe a few headings around the straight line to the target; keep the last
+// detour side so a walker rounds a corner instead of jittering on it.
+function walkStep(z, tx, tz, len, r) {
+  const y = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+  const dx = tx - z.x, dz = tz - z.z, dist = Math.hypot(dx, dz) || 1e-3;
+  const base = Math.atan2(dz, dx), side = z.side || 1;
+  const probe = Math.min(dist, Math.max(len, 0.9)) + r;
+  let ang = base;
+  for (const o of [0, .45 * side, -.45 * side, .9 * side, -.9 * side, 1.57 * side, -1.57 * side]) {
+    if (clearPath(z.x, z.z, base + o, probe, r, y)) {
+      ang = base + o;
+      if (o !== 0) z.side = o > 0 ? 1 : -1;
+      break;
+    }
+  }
+  z.x += Math.cos(ang) * len;
+  z.z += Math.sin(ang) * len;
+}
+
+// Enterable building the walker is inside, if any.
+function buildingAt(z) {
+  for (const b of nearBlocks(z.x, z.z)) {
+    const c = b.model && shellOf(b);
+    if (!c || !c.surf) continue;
+    const [lx, lz] = toLocal(b, z.x, z.z);
+    if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) continue;
+    if (z.y >= blockBaseY(b) + b.h - 0.05) continue;
+    return b;
+  }
+  return null;
+}
+// Same, but for an arbitrary point (the target), so a walker knows where to go.
+function shellAtPoint(x, y, z) {
+  for (const b of nearBlocks(x, z)) {
+    const c = b.model && shellOf(b);
+    if (!c || !c.surf) continue;
+    const [lx, lz] = toLocal(b, x, z);
+    if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) continue;
+    const base = blockBaseY(b);
+    if (y < base + 1 || y > base + b.h - 0.3) continue;
+    return b;
+  }
+  return null;
+}
+// Nearest door of `b`: a point just outside it, or just inside once through.
+function doorGoal(z, b, leave) {
+  if (!b) return null;
+  const c = shellOf(b), doors = c && c.surf && c.surf.doors;
+  if (!doors || !doors.length) return null;
+  const [lx, lz] = toLocal(b, z.x, z.z);
+  const oy = c.surf.oy;
+  const inside = Math.abs(lz - oy) < c.surf.hd - 0.4;
+  let d = doors[0], bd = Infinity;
+  for (const q of doors) {
+    const dd = Math.hypot(q[0] - lx, q[1] - lz);
+    if (dd < bd) { bd = dd; d = q; }
+  }
+  const s = d[1] - oy >= 0 ? 1 : -1;
+  const gz = leave ? d[1] + s * 1.4 : inside ? d[1] - s * 0.8 : d[1] + s * 1.0;
+  const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  return { x: b.x + d[0] * ca - gz * sa, z: b.z + d[0] * sa + gz * ca };
+}
+// Waypoint on the next storey ramp: walk to the low end first, then up the
+// lane. Downwards it is the mirror image (high end first, then the low end).
+function rampGoal(z, b, up, skip) {
+  const c = shellOf(b), base = blockBaseY(b), id = c.surf.id, ramps = c.surf.ramps;
+  const [lx, lz] = toLocal(b, z.x, z.z);
+  const wp = (r, gz) => {
+    const cx = (r.x0 + r.x1) / 2;
+    const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    return { x: b.x + cx * ca - gz * sa, z: b.z + cx * sa + gz * ca };
+  };
+  let n = z.nav;
+  if (!n || n.b !== b || n.up !== up || !ramps[n.i]) {
+    let r = null;
+    for (const q of ramps) {
+      const y0 = base + q.y0, y1 = base + q.y1;
+      const hit = q !== skip && (up ? y1 > z.y + 0.4 : (y1 <= z.y + STEP_UP && y0 < z.y - 0.4));
+      if (hit && (!r || (up ? y1 < base + r.y1 : y1 > base + r.y1))) r = q;
+    }
+    if (!r) { z.nav = null; return null; }
+    n = z.nav = { b, up, i: ramps.indexOf(r), p: 0 };
+  }
+  const r = ramps[n.i], top = base + r.y1, bot = base + r.y0, { ox, oy } = c.surf;
+  const inLane = lx >= r.x0 - 0.1 && lx <= r.x1 + 0.1 && Math.abs(lz - oy) <= id;
+  const t = Math.max(0, Math.min(1, (lz - oy + id) / (2 * id)));
+  const surf = bot + (r.y1 - r.y0) * t;          // deck height under the walker
+  // p0: line up with the entry end of the ramp, p1: walk it to the far end.
+  // Start the climb once the deck is low enough to step onto; the .9 slack on
+  // the way back keeps a walker from stalling on a borderline deck edge.
+  if (n.p === 0 && inLane && surf <= z.y + 0.45) n.p = 1;
+  else if (n.p === 1 && surf > z.y + 0.9) n.p = 0;
+  const farEnd = up ? lz - oy > id - 1.6 && z.y > top - 0.45 : lz - oy < -id + 1.6 && z.y < bot + 0.45;
+  if (n.p === 1 && farEnd) {
+    z.nav = null;
+    if (!up) return null;                       // down: back on the ground
+    // up: step sideways onto the storey slab before heading for the next ramp
+    const side = (r.x0 + r.x1) / 2 < ox ? r.x1 + 1 : r.x0 - 1;
+    const a2 = (b.rot || 0) * Math.PI / 180, c2 = Math.cos(a2), s2 = Math.sin(a2);
+    const gz = Math.max(oy - id + 0.5, Math.min(oy + id - 0.5, lz));
+    return { x: b.x + side * c2 - gz * s2, z: b.z + side * s2 + gz * c2 };
+  }
+  return n.p === 0
+    ? wp(r, up ? oy - id + 0.5 : oy + id - 0.5)
+    : wp(r, up ? oy + id - 0.1 : oy - id + 0.1);
+}
+
 /* Placeable barricades. Each one is a solid block pushed into `obstacles`
    so bullets, rockets, players and zombies all treat it as world geometry. */
 const barricades = new Map();
@@ -439,7 +645,7 @@ function dropBarricade(id) {
   if (!b) return;
   barricades.delete(id);
   const i = obstacles.indexOf(b.block);
-  if (i >= 0) obstacles.splice(i, 1);
+  if (i >= 0) { obstacles.splice(i, 1); resetGrid(); }
   broadcast({ t: 'bdown', x: r2(b.block.x), y: r2(b.block.y), z: r2(b.block.z), color: b.color });
 }
 function clearBarricades() {
@@ -447,7 +653,7 @@ function clearBarricades() {
     const b = barricades.get(id);
     barricades.delete(id);
     const i = obstacles.indexOf(b.block);
-    if (i >= 0) obstacles.splice(i, 1);
+    if (i >= 0) { obstacles.splice(i, 1); resetGrid(); }
   }
 }
 function damageBarricade(b, dmg) {
@@ -487,6 +693,7 @@ function placeBarricade(p, w, o, fwd, yaw) {
     owner: p.id, thorns: Math.max(0, num(w.thorns, 0))
   });
   obstacles.push(block);
+  resetGrid();
   broadcast({ t: 'placed', id, key: p.cur, x: r2(x), y: r2(y), z: r2(z), rot, color: w.color || '#b07a3f' });
   return true;
 }
@@ -619,60 +826,6 @@ function pickType() {
   for (const [k, w] of list) { r -= w; if (r <= 0) return k; }
   return list[list.length - 1][0];
 }
-// Charger enemies (behavior: "charge"): run away from the target for a random distance
-// at normal speed, rear up, then charge at high speed. Beyond chargeRange they close the
-// gap at normal speed instead of fleeing. Returns the pre-move target vector.
-function chargerStep(z, cfg, ts, spd) {
-  const fleeMul = num(cfg.fleeSpeed, 1), chargeMul = num(cfg.chargeSpeed, 4.5);
-  const range = num(cfg.chargeRange, 30), windup = num(cfg.chargeDelay, 0.7);
-  const dur = num(cfg.chargeDuration, 2), cool = num(cfg.cooldown, 1.6);
-  const flee = num(cfg.fleeDistance, 14), jitter = num(cfg.fleeJitter, 7);
-  const reach = num(cfg.hitRange, 1.6);
-  const dx = ts.pos[0] - z.x, dz = ts.pos[2] - z.z;
-  const dist = Math.hypot(dx, dz) || 1e-3;
-  const step = spd * DT;
-  const move = (sign, mul) => {
-    z.x += sign * dx / dist * step * mul;
-    z.z += sign * dz / dist * step * mul;
-  };
-  let hit = false;
-  const startFlee = () => {
-    z.mode = 'flee'; z.run = flee + Math.random() * jitter;
-    z.fx = z.x; z.fz = z.z; z.timer = z.run / Math.max(0.2, spd * fleeMul) + 1;
-  };
-  if (!z.mode) { z.mode = 'approach'; z.timer = 0; z.run = 0; }
-  z.timer -= DT;
-  switch (z.mode) {
-    case 'charge': {
-      move(1, chargeMul);
-      const nd = Math.hypot(ts.pos[0] - z.x, ts.pos[2] - z.z);
-      if (nd < reach || z.timer <= 0) {
-        hit = nd < reach;
-        z.mode = 'pause'; z.timer = cool;
-      }
-      break;
-    }
-    case 'windup':
-      if (z.timer <= 0) { z.mode = 'charge'; z.timer = dur; }
-      break;
-    case 'pause':
-      if (z.timer <= 0) startFlee();
-      break;
-    case 'flee': {
-      move(-1, fleeMul);
-      if (Math.hypot(z.x - z.fx, z.z - z.fz) >= z.run || z.timer <= 0) { z.mode = 'windup'; z.timer = windup; }
-      break;
-    }
-    default:
-      if (dist > range) move(1, fleeMul); else startFlee();
-  }
-  return { dx, dz, dist, hit };
-}
-
-function flyAlt(cfg) {
-  const a = num(cfg.altMin, 7), b = Math.max(a, num(cfg.altMax, 12));
-  return a + Math.random() * (b - a);
-}
 function zombieSpawnPos() {
   const list = map.zombieSpawns;
   if (list.length) {
@@ -687,8 +840,9 @@ function spawnZombie() {
   const s = zombieSpawnPos();
   const maxHp = (40 + 8 * game.n) * (cfg.hp || 1);
   const z = { id: nextId++, type, x: s.x, z: s.z, r: 0, hp: maxHp, maxHp, last: 0 };
+  z.y = heightAt(map.terrain, s.x, s.z);
   if (cfg.fly) {
-    z.y = heightAt(map.terrain, s.x, s.z) + flyAlt(cfg);
+    z.y += flyAlt(cfg);
     z.cruise = z.y;
     z.mode = 'climb';
     z.timer = 1 + Math.random() * 2;
@@ -1043,100 +1197,16 @@ function tick() {
   }
 
   const zs = [...zombies.values()];
-  for (const z of zs) {
-    const cfg = items.zombies[z.type] || items.zombies.normal;
-    // Melee shove: slide with the stored push velocity, which decays with ~6.5/s.
-    if (z.px || z.pz) {
-      z.x += z.px * DT; z.z += z.pz * DT;
-      const damp = Math.pow(0.0015, DT);
-      z.px *= damp; z.pz *= damp;
-      if (Math.abs(z.px) + Math.abs(z.pz) < 0.05) z.px = z.pz = 0;
-      pushOut(z, 0.4 * cfg.scale);
-    }
-    // Stunned: no movement, no target, no attacks until the timer runs out.
-    if (z.stunUntil > now) {
-      z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
-      z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
-      continue;
-    }
-    let target = null, bd = Infinity;
-    for (const p of live) {
-      const d = Math.hypot(p.pos[0] - z.x, p.pos[2] - z.z);
-      if (d < bd) { bd = d; target = p; }
-    }
-    if (!target) continue;
-    const dx = target.pos[0] - z.x, dz = target.pos[2] - z.z;
-    const reach = 0.6 + 0.5 * cfg.scale;
-    const spd = (2.4 + Math.min(game.n, 12) * 0.12) * bt;
-    if (cfg.behavior === 'charge') {
-      const r = chargerStep(z, cfg, target, spd * cfg.speed);
-      if (r.hit) hurt(target, cfg.damage, zombieLabel(z));
-      bd = r.dist;
-    }
-    if (cfg.fly) {
-      const g = heightAt(map.terrain, z.x, z.z);
-      const speed = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * bt;
-      const attackY = Math.max(g + 0.9, target.pos[1] + num(cfg.diveAlt, 1.4));
-      if (z.mode === 'dive') {
-        if (bd > reach * 0.6) {
-          const sp = speed * 1.15 * DT;
-          z.x += dx / bd * sp; z.z += dz / bd * sp;
-        }
-        z.y += (attackY - z.y) * Math.min(1, 3.5 * DT);
-        if (bd < reach && Math.abs(z.y - attackY) < 1.4 && now - z.last > 1100 / bt) {
-          z.last = now; hurt(target, cfg.damage, zombieLabel(z));
-          z.mode = 'climb';
-          const lo = num(cfg.climbMin, 2), hi = Math.max(lo, num(cfg.climbMax, 6));
-          z.timer = lo + Math.random() * (hi - lo);
-          z.cruise = heightAt(map.terrain, z.x, z.z) + flyAlt(cfg);
-        }
-      } else {
-        z.timer -= DT;
-        z.y += (z.cruise - z.y) * Math.min(1, 2.2 * DT);
-        if (bd > 2) {
-          const sp = speed * 0.45 * DT;
-          z.x += dx / bd * sp; z.z += dz / bd * sp;
-        }
-        if (z.timer <= 0) z.mode = 'dive';
-      }
-      z.y = Math.max(g + 0.9, z.y);
-      z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
-      z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
-      z.r = Math.atan2(-dx, -dz);
-      continue;
-    }
-    if (cfg.behavior !== 'charge' && bd > reach * 0.8) {
-      const sp = (2.4 + Math.min(game.n, 12) * 0.12) * cfg.speed * bt * DT;
-      z.x += dx / bd * sp; z.z += dz / bd * sp;
-    }
-    for (const o of zs) {
-      if (o === z) continue;
-      const ox = z.x - o.x, oz = z.z - o.z, od = Math.hypot(ox, oz);
-      if (od > 0 && od < 0.8) { z.x += ox / od * 0.04; z.z += oz / od * 0.04; }
-    }
-    pushOut(z, 0.4 * cfg.scale);
-    // A barricade in the way gets meleed instead of the player behind it.
-    let blk = null, bdist = Infinity;
-    for (const b of barricades.values()) {
-      const d = Math.hypot(b.block.x - z.x, b.block.z - z.z) - Math.max(b.block.w, b.block.d) / 2;
-      if (d < bdist) { bdist = d; blk = b; }
-    }
-    const hittingBarricade = cfg.behavior !== 'charge' && blk && bdist < reach + 0.4 && bdist <= bd;
-    z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
-    z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
-    z.r = Math.atan2(-dx, -dz);
-    if (hittingBarricade) {
-      if (now - z.last > 1000 / bt) {
-        z.last = now;
-        damageBarricade(blk, cfg.damage || 8);
-        // Spiked wire hurts the zombie that melees it (fixed value, not derived from guns).
-        if (blk.thorns > 0) {
-          z.hp -= blk.thorns;
-          if (z.hp <= 0) killZombie(z, players.get(blk.owner), false);
-        }
-      }
-    } else if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000 / bt) { z.last = now; hurt(target, cfg.damage, zombieLabel(z)); }
-  }
+  const aiEnv = {
+    dt: DT, now, bt, arena, game, items, live, zs,
+    heightAt: (x, z) => heightAt(map.terrain, x, z),
+    walkGround, walkStep, buildingAt, shellAtPoint, doorGoal, rampGoal, pushOut,
+    barricades: () => barricades.values(),
+    hurt, damageBarricade, killZombie, zombieLabel,
+    getPlayer: id => players.get(id),
+    PLAYER_EYE
+  };
+  for (const z of zs) stepZombie(z, aiEnv);
 
   for (const k of [...pickups.values()]) {
     if (now > k.expires) { pickups.delete(k.id); continue; }
