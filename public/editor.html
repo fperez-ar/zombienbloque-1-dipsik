@@ -94,6 +94,17 @@
   table.maps td { padding: 6px 8px; border-bottom: 1px solid #223048; }
   table.maps tr.sel td { background: #1d2b3f; }
   .active { color: #6bd68f; font-weight: 700; }
+  #city { position: absolute; right: 10px; top: 58px; width: 292px; max-height: calc(100% - 80px); background: rgba(16,21,30,.96); border: 1px solid #263041; border-radius: 8px; z-index: 5; display: none; flex-direction: column; }
+  #city.open { display: flex; }
+  #city header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #223048; }
+  #city header h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: #9fd0ff; }
+  #city header button { margin-left: auto; padding: 2px 9px; }
+  #city .body { padding: 10px; overflow: auto; }
+  #city .foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid #223048; }
+  #city .foot span { margin-right: auto; font-size: 11px; opacity: .7; }
+  #city .row label { width: 76px; }
+  #city .row input[type=range] { padding: 0; background: transparent; border: 0; }
+  #city .val { width: 38px; text-align: right; font-size: 11px; opacity: .7; }
 </style>
 </head>
 <body>
@@ -105,6 +116,7 @@
   <input id="mname" placeholder="Map name">
   <span style="opacity:.6">size</span><input id="msize" type="number" min="20" max="2000" step="10">
   <button id="btn-osm">Import OSM…</button>
+  <button id="btn-city" title="Generate a city of roads and blocks">City…</button>
   <button id="btn-items">Items &amp; drops…</button>
   <button id="btn-maps">Maps…</button>
   <button id="btn-undo" title="Ctrl+Z">Undo</button>

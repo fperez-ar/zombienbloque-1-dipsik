@@ -145,3 +145,42 @@ test('editor loads a map without errors', async () => {
   assert.deepEqual(problems, [], 'no console errors on the editor');
   await page.close();
 });
+
+test('city generator previews and applies blocks', async () => {
+  const page = await browser.newPage();
+  track(page);
+  await page.goto(base + '/editor?debug', { waitUntil: 'load' });
+  await page.waitForFunction(() => /Loaded/.test(document.querySelector('#status')?.textContent || ''), null, { timeout: 15000 });
+
+  await page.click('#btn-city');
+  await page.waitForFunction(() => window.__ed?.city.preview.length > 0, null, { timeout: 5000 });
+  const preview = await page.evaluate(() => window.__ed.city.preview.length);
+
+  // a parameter change regenerates the preview live
+  await page.evaluate(() => {
+    const i = document.querySelector('#city [data-cp="density"]');
+    i.value = 0.2;
+    i.dispatchEvent(new Event('input'));
+  });
+  await page.waitForFunction(() => window.__ed.city.params.density === 0.2, null, { timeout: 5000 });
+  await page.waitForTimeout(150);
+  assert.ok(await page.evaluate(() => window.__ed.city.stats.buildings >= 0), 'stats updated');
+
+  const before = await page.evaluate(() => ({ blocks: window.__S.map.blocks.length, undo: window.__S.undo.length }));
+  await page.click('#cityapply');
+  await page.waitForTimeout(200);
+  const after = await page.evaluate(() => ({
+    blocks: window.__S.map.blocks.length,
+    undo: window.__S.undo.length,
+    open: window.__ed.city.open,
+    preview: window.__ed.city.preview.length
+  }));
+  assert.ok(preview > 0, 'preview blocks exist');
+  assert.ok(after.blocks > before.blocks, 'city blocks were added');
+  assert.equal(after.undo, before.undo + 1, 'one undo step');
+  assert.equal(after.open, false, 'panel closes after apply');
+  assert.equal(after.preview, 0, 'preview cleared');
+
+  assert.deepEqual(problems, [], 'no console errors from the city panel');
+  await page.close();
+});

@@ -21,7 +21,7 @@ Share the LAN address printed at boot with other players.
 
 ## Editor quick tour
 
-Toolbar: map name and size, Import OSM, Items & drops, Maps, Undo, Redo,
+Toolbar: map name and size, Import OSM, City, Items & drops, Maps, Undo, Redo,
 Save, Play.
 
 Tools (left side, keys in brackets):
@@ -48,6 +48,30 @@ the number keys to switch: `1` top-down (2D), `2` isometric, `3` free.
 
 `Delete` removes the selection, `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo,
 `Ctrl+S` saves.
+
+## City generator
+
+`City…` opens a side panel that generates a city of streets and buildings. The
+result is drawn as a translucent preview while you change the parameters, so
+the map stays visible and you can still pan and zoom.
+
+- `seed` — same seed and parameters give the same city. `New seed` shuffles.
+- `cells` — city grid size in lots per side. `0` fills the map.
+- `lot m` — lot side in meters. `street m` — street width. `alley m` and
+  `per lot` split each lot into 1 to 4 building slots.
+- `inset m` — gap between a building and the edge of its slot.
+- `density` — share of slots that get a building.
+- `height ×` — height multiplier for every building.
+- `auto models` — pick a building model per block from the catalogue. Lots near
+  the center get towers, the edge gets houses and stores.
+- `default size` — size buildings with the model's intended width, depth and
+  height, scaled down to fit the slot.
+- `keep blocks` — keep the blocks already on the map and place new buildings
+  around them. Without it, the city replaces every block.
+
+`Apply` writes the blocks (one undo step). `Esc` or `✕` drops the preview.
+Buildings never overlap each other: the generator moves a building inside its
+slot, and skips it when no free spot is left.
 
 ## Elevation
 

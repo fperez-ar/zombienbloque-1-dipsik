@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILDING_MODELS } from './buildings.js';
+import { generateCity, CITY_DEFAULTS } from './citygen.js';
 
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
@@ -494,6 +495,7 @@ function updateScene() {
   const sig = S.map.size + ':' + gridStep() + ':' + (t ? t.cols + 'x' + t.rows + 'x' + (t.size || 0) + 'x' + (t.rot || 0) : '-');
   if (sig !== staticSig || t !== sceneTerrain) { staticSig = sig; sceneTerrain = t; buildStatic(); }
   syncBlocks();
+  if (city.dirty) { city.dirty = false; syncPreview(); }
 }
 
 /* ---------- picking ---------- */
@@ -826,7 +828,10 @@ addEventListener('keydown', e => {
   if (k === '1') { setView('2d'); return; }
   if (k === '2') { setView('iso'); return; }
   if (k === '3') { setView('free'); return; }
-  if (k === 'escape') { S.sel = null; S.selKind = null; renderInsp(); }
+  if (k === 'escape') {
+    if (city.open) { cityClose(); return; }
+    S.sel = null; S.selKind = null; renderInsp();
+  }
   if (k === 'r' && S.sel && S.selKind === 'block') {
     e.preventDefault(); snapshot();
     const step = e.shiftKey ? 90 : 15;
@@ -989,12 +994,140 @@ $('pclose').onclick = closeModal;
 modal.addEventListener('click', e => { if (e.target.dataset.close !== undefined || e.target === modal) closeModal(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
 
+/* ---------- city generator ---------- */
+const city = { open: false, params: null, preview: [], stats: null, dirty: false, raf: 0 };
+const CITY_LS = 'bz-city-params';
+const CITY_FIELDS = [
+  ['seed', 'seed', 'number', 1, 1e6], ['cells', 'cells (0=fit)', 'number', 1, 40],
+  ['lot', 'lot m', 'number', 1, 120], ['street', 'street m', 'number', 1, 60],
+  ['alley', 'alley m', 'number', .5, 12], ['perLot', 'per lot', 'number', 1, 4],
+  ['inset', 'inset m', 'number', .5, 8], ['density', 'density', 'range', .05, 1],
+  ['heightScale', 'height ×', 'range', .1, 2.5]
+];
+const CITY_CHECKS = [
+  ['autoModel', 'auto models', 'Pick a building model for each block from the catalogue, by distance from the center.'],
+  ['defaultSize', 'default size', 'Size every building with its model\'s intended width, depth and height (scaled down to fit its lot).'],
+  ['keepExisting', 'keep blocks', 'Keep the blocks already on the map and place new buildings around them. Off = the city replaces every block.']
+];
+
+function cityParam1(k) {
+  const out = { ...CITY_DEFAULTS, keepExisting: true };
+  try { Object.assign(out, JSON.parse(localStorage.getItem(CITY_LS) || '{}')); } catch {}
+  return out;
+}
+
+function cityMount() {
+  const el = document.createElement('div');
+  el.id = 'city';
+  el.innerHTML = `<header><h2>City generator</h2><button id="cityx" title="Close">✕</button></header><div class="body">
+      ${CITY_FIELDS.map(([k, label, type, step, max]) => `<div class="row"><label>${label}</label><input data-cp="${k}" type="${type}" step="${step}" min="0" max="${max}"><span class="val" data-cpv="${k}"></span></div>`).join('')}
+      ${CITY_CHECKS.map(([k, label, hint]) => `<div class="row"><label data-hint="${hint}">${label}</label><input data-cp="${k}" type="checkbox" style="flex:0" data-hint="${hint}"></div>`).join('')}
+      <div class="row"><button id="citydice" style="flex:1" title="New random seed">🎲 New seed</button></div>
+      <div class="hintline">Live preview (ghost blocks). Streets are generated as road blocks; buildings fill the lots and never overlap. <b>Apply</b> writes the result (undo-able).</div>
+    </div><div class="foot"><span id="citystat"></span><button id="cityapply" class="primary">Apply</button></div>`;
+  document.body.appendChild(el);
+  el.querySelectorAll('[data-cp]').forEach(inp => inp.addEventListener('input', () => {
+    const k = inp.dataset.cp;
+    const v = inp.type === 'checkbox' ? inp.checked : inp.type === 'range' ? +inp.value : clamp(+inp.value || 0, 0, 1e4);
+    city.params[k] = v;
+    citySyncLabels();
+    try { localStorage.setItem(CITY_LS, JSON.stringify(city.params)); } catch {}
+    cityQueue();
+  }));
+  $('cityx').onclick = cityClose;
+  $('cityapply').onclick = cityApply;
+  $('citydice').onclick = () => { city.params.seed = Math.floor(Math.random() * 1e6); $('city').querySelector('[data-cp="seed"]').value = city.params.seed; cityQueue(); };
+  return el;
+}
+
+function citySyncLabels() {
+  const el = $('city');
+  if (!el) return;
+  for (const [k] of CITY_FIELDS) el.querySelector(`[data-cpv="${k}"]`).textContent = String(city.params[k]);
+}
+
+function cityFill() {
+  const el = $('city');
+  for (const [k] of CITY_FIELDS) el.querySelector(`[data-cp="${k}"]`).value = city.params[k];
+  for (const [k] of CITY_CHECKS) el.querySelector(`[data-cp="${k}"]`).checked = !!city.params[k];
+  citySyncLabels();
+}
+
+function cityQueue() {
+  if (city.raf) return;
+  city.raf = requestAnimationFrame(() => { city.raf = 0; if (city.open) cityRegen(); });
+}
+
+function cityRegen() {
+  const p = city.params;
+  const avoid = p.keepExisting ? S.map.blocks.map(b => {
+    const [x0, x1, z0, z1] = blockExtents(b);
+    return { x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0 };
+  }) : [];
+  const out = generateCity({ ...p, size: S.map.size, avoid, cells: Math.max(0, Math.round(p.cells) || 0) }, BUILDING_MODELS);
+  city.preview = out.blocks;
+  city.stats = out.stats;
+  city.dirty = true;
+  const st = out.stats;
+  $('citystat').textContent = `${st.buildings} buildings · ${st.roads} roads · ${st.cells}×${st.cells} grid`;
+}
+
+function cityOpen() {
+  if (!city.params) city.params = cityParam1();
+  if (!city.el) city.el = cityMount();
+  city.el.classList.add('open');
+  city.open = true;
+  cityFill();
+  cityRegen();
+}
+
+function cityClose() {
+  city.open = false;
+  city.preview = [];
+  city.dirty = true;
+  if (city.el) city.el.classList.remove('open');
+}
+
+function cityApply() {
+  if (!city.preview.length) return;
+  snapshot();
+  const blocks = city.preview.map(b => ({ ...b }));
+  S.map.blocks = city.params.keepExisting ? S.map.blocks.concat(blocks) : blocks;
+  resampleTerrain();
+  markDirty();
+  toast(`City applied: ${blocks.filter(b => b.kind === 'building').length} buildings, ${blocks.length} blocks`);
+  cityClose();
+}
+
+let previewMesh = null;
+const PREV_MAT = new THREE.MeshLambertMaterial({ transparent: true, opacity: .55, depthWrite: false });
+function syncPreview() {
+  if (previewMesh) { world.remove(previewMesh); previewMesh.dispose(); previewMesh = null; }
+  const list = city.preview;
+  if (!list.length) return;
+  previewMesh = new THREE.InstancedMesh(BOX_GEO, PREV_MAT, list.length);
+  previewMesh.frustumCulled = false;
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i], y0 = blockBase(b), h = Math.max((b.h ?? .06), .02);
+    _p.set(b.x, y0 + h / 2, b.z);
+    _q.setFromAxisAngle(_up, -(b.rot || 0) * DEG);
+    _sc.set(Math.max(b.w, .02), h, Math.max(b.d, .02));
+    _m4.compose(_p, _q, _sc);
+    previewMesh.setMatrixAt(i, _m4);
+    previewMesh.setColorAt(i, _col.setHex(b.kind === 'building' ? 0xc8d8ea : b.kind === 'water' ? 0x4f8fb8 : 0x6d7887));
+  }
+  previewMesh.instanceMatrix.needsUpdate = true;
+  if (previewMesh.instanceColor) previewMesh.instanceColor.needsUpdate = true;
+  world.add(previewMesh);
+}
+
 /* ---------- save / load ---------- */
 $('mname').addEventListener('input', e => { S.map.name = e.target.value; markDirty(); });
-$('msize').addEventListener('change', e => { S.map.size = clamp(+e.target.value || 150, 20, 2000); markDirty(); fitView(); });
+$('msize').addEventListener('change', e => { S.map.size = clamp(+e.target.value || 150, 20, 2000); markDirty(); fitView(); cityQueue(); });
 $('btn-undo').onclick = undo;
 $('btn-redo').onclick = redo;
 $('btn-play').onclick = () => location.href = '/';
+$('btn-city').onclick = cityOpen;
 $('btn-save').onclick = () => save();
 $('btn-playmap').onclick = playThisMap;
 
@@ -1037,6 +1170,7 @@ async function loadMapId(id) {
   $('mname').value = S.map.name; $('msize').value = S.map.size;
   document.title = 'Block Zombies map editor';
   fitView(); renderInsp();
+  if (city.open) cityRegen();
   say(`Loaded ${id}`);
 }
 
@@ -1801,5 +1935,5 @@ resize();
 
 /* debug hook (opt-in via ?debug) */
 if (location.search.includes('debug')) window.__ed = {
-  S, draw, w2s, s2w, rotHandle, blockCorners, blockExtents, hitTest, rot2, unrot2, save, renderInsp
+  S, city, draw, cityOpen, cityClose, cityApply, cityRegen, w2s, s2w, rotHandle, blockCorners, blockExtents, hitTest, rot2, unrot2, save, renderInsp
 };

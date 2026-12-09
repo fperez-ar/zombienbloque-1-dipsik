@@ -29,7 +29,8 @@
       "src/blosm.js",
       "src/zombies.js",
       "public/metrics.js",
-      "public/buildings.js"
+      "public/buildings.js",
+      "public/citygen.js"
     ],
     "exclude": [
       "test/**",
