@@ -895,6 +895,7 @@ function frame(now) {
 
   let mx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   let mz = (keys.fwd ? 1 : 0) - (perk === 'backfire' ? 0 : (keys.back ? 1 : 0));
+  if (settings.touch) { mx += touchMove.x; mz += touchMove.z; }
   let sprint = !!keys.sprint, jump = !!keys.jump;
   if (perk === 'hopper') sprint = false;
   let padFire = false;
