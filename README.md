@@ -225,13 +225,25 @@ Barricades last until they are destroyed or the game restarts. The server sends
 their positions and health percentage in the snapshot; the client draws a health
 bar above each one.
 
+### Melee weapons
+
+A weapon with `"melee": true` swings at everything in a cone in front of the
+player instead of firing. A hit deals `damage`, pushes the zombie `knockback`
+meters back and stuns it for `stun` seconds (`0` disables the stun). During the
+stun the zombie does not move, follow or attack; the client leans it back and
+wobbles it. `arc` is the cone width in degrees, `range` the reach in meters,
+`rate` the swings per second. Melee weapons normally set `"infinite": true`.
+The first-person view plays a raise, strike, recover swing instead of recoil.
+`hammer` is the built-in example: a sledgehammer with `damage` 55, `knockback`
+3 and `stun` 1.6.
+
 ## Models
 
 Each weapon and pickup is a low-poly GLB in `public/models/`: pistol, smg,
-shotgun, rifle, sniper, rocket, medkit, ammo_box, double_damage, nuke,
+shotgun, rifle, sniper, hammer, rocket, medkit, ammo_box, double_damage, nuke,
 invulnerability (shield), bullet_time (stopwatch), moon_gravity (cratered moon),
 wave_modifier (alarm beacon), speed_upgrade (lightning bolt), health_upgrade
-(heart), drop_upgrade (loot chest). The
+(heart), drop_upgrade (loot chest), barricade_wood and barricade_wire. The
 flying rocket uses `rocket_proj.glb`. They are built by
 `tools/make_models.py`, a Blender script (barrel points +Y in Blender = -Z in
 the game, origin at model center, 12-352 tris each). Run it inside Blender to

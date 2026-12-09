@@ -364,7 +364,7 @@ function onSnap(m) {
   for (const [id, e] of players) if (!seen.has(id)) { scene.remove(e.mesh); players.delete(id); }
 
   const zseen = new Set();
-  for (const [id, type, x, z, r, hp, maxHp, y, mode] of m.z) {
+  for (const [id, type, x, z, r, hp, maxHp, y, mode, stun] of m.z) {
     zseen.add(id);
     let e = zombies.get(id);
     if (!e) {
@@ -383,6 +383,7 @@ function onSnap(m) {
       e = { mesh, bar, barY, fly, horse, mode, phase: Math.random() * 6, lx: x, lz: z, color: cfg.color }; zombies.set(id, e);
     }
     e.mode = mode;
+    e.stun = stun || 0;
     e.tx = x; e.tz = z; e.tr = r; e.ty = y; e.bar.scale.x = Math.max(0.02, hp / maxHp);
   }
   for (const [id, e] of zombies) if (!zseen.has(id)) { burst(e.mesh.position, e.color); scene.remove(e.mesh); zombies.delete(id); }
@@ -520,6 +521,14 @@ function updateScoreboard() {
 const gunMesh = new THREE.Group();
 camera.add(gunMesh);
 let shownWeapon = '', recoil = 0;
+let swingT = 0, swingDur = .3;
+// Melee swing progress t=0..1: raise the head, swing it down, recover.
+// rotation.x > 0 tips the tip up, < 0 tips it down.
+function swingAngle(t) {
+  if (t < .3) return .7 * (t / .3);
+  if (t < .6) return .7 - 1.25 * ((t - .3) / .3);
+  return -.55 * (1 - (t - .6) / .4);
+}
 // Barrel tip in the model's own space: average of the forward-most (min z) vertices, since gun GLBs point the barrel at -Z.
 function modelMuzzle(m) {
   m.updateMatrixWorld(true);
@@ -710,7 +719,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 function selectWeapon(id) {
   if (id === me.cur) return;
-  me.cur = id; selectedAt = performance.now(); adsBlend = 0; ws.send(JSON.stringify({ t: 'weapon', id }));
+  me.cur = id; selectedAt = performance.now(); adsBlend = 0; swingT = 0; ws.send(JSON.stringify({ t: 'weapon', id }));
 }
 function cycleWeapon(dir) {
   const i = me.weapons.indexOf(me.cur);
@@ -891,6 +900,12 @@ function tryShoot(edge, yawOffset = 0) {
   const msg = { t: 'shoot', yaw: yaw + yawOffset, pitch };
   if (w.homing && missileLock.on && missileLock.id != null) msg.target = missileLock.id;
   ws.send(JSON.stringify(msg));
+  if (w.melee) {
+    swingT = 1;
+    swingDur = Math.max(.22, .85 / Math.max(.2, w.rate || 1));
+    rumble(.35, .25, 70);
+    return;
+  }
   recoil = Math.min(.15, .04 + w.damage * w.pellets * .0003);
   rumble(.3, .5, 60);
 }
@@ -975,6 +990,12 @@ function frame(now) {
   updateViewmodel();
   gunMesh.position.x = (settings.leftHand ? .26 : -.26) * adsBlend;
   gunMesh.position.z += (0 - gunMesh.position.z) * .3 + recoil * 0.5;
+  const swAng = swingT > 0 ? swingAngle(1 - swingT) : 0;
+  gunMesh.rotation.x = swAng;
+  gunMesh.rotation.z = swAng * (settings.leftHand ? .3 : -.3);
+  gunMesh.position.y = -Math.max(0, -swAng) * .04;
+  gunMesh.position.z -= Math.max(0, -swAng) * .04;
+  swingT = Math.max(0, swingT - dt / swingDur);
 
   const k = 1 - Math.exp(-15 * dt);
   for (const e of players.values()) {
@@ -992,6 +1013,9 @@ function frame(now) {
     const targetY = e.fly && Number.isFinite(e.ty) ? e.ty : terrainHeight(e.tx, e.tz);
     e.mesh.position.y += (targetY - y0) * k;
     e.mesh.rotation.y += wrapAngle(e.tr - e.mesh.rotation.y) * k;
+    const stun = e.stun > 0 && !e.fly;
+    e.mesh.rotation.x = stun ? -.3 : 0;
+    e.mesh.rotation.z = stun ? Math.sin(now / 70) * .18 * Math.min(1, e.stun * 2) : 0;
     if (e.fly) animateBird(e, dt, (e.mesh.position.y - y0) / Math.max(dt, 1e-3));
     else if (e.horse) animateHorse(e, dt);
     else animateWalk(e, dt);

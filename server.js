@@ -691,6 +691,36 @@ function shoot(p, m) {
   const o = [p.pos[0], p.pos[1] + 1.6, p.pos[2]];
   const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
   const mult = (now < gfx.dmgUntil ? gfx.dmgMult : 1) * (p.perk === 'sniper' ? 1.25 : 1);
+  if (w.melee) {
+    // Swing in a cone in front of the player: damage, shove and stun every zombie inside it.
+    const reach = num(w.range, 2.8), cosArc = Math.cos(num(w.arc, 110) * Math.PI / 360);
+    const flat = Math.hypot(fwd[0], fwd[2]) || 1e-6;
+    const fx = fwd[0] / flat, fz = fwd[2] / flat;
+    const hits = [];
+    for (const z of zombies.values()) {
+      const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
+      const zy = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+      const dx = z.x - o[0], dz = z.z - o[2], d = Math.hypot(dx, dz);
+      if (d > reach + 0.6 * s) continue;
+      if (Math.abs(zy + 0.9 * s - o[1]) > 1.7 * s) continue;
+      if (d > 0.05 && (dx / d) * fx + (dz / d) * fz < cosArc) continue;
+      hits.push({ z, nx: d > 0.05 ? dx / d : fx, nz: d > 0.05 ? dz / d : fz });
+    }
+    // `knockback` is meters of travel; push velocity decays with ~6.5/s in tick().
+    const push = num(w.knockback, 3) * 6.5;
+    let anyKill = false;
+    for (const h of hits) {
+      const z = h.z;
+      z.hp -= w.damage * mult;
+      z.px = h.nx * push; z.pz = h.nz * push;
+      z.stunUntil = Math.max(z.stunUntil || 0, now + num(w.stun, 0) * 1000);
+      p.score += 10;
+      if (z.hp <= 0) { killZombie(z, p, false); anyKill = true; }
+    }
+    broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
+    if (hits.length) send(p, { t: 'hit', head: false, kill: anyKill });
+    return;
+  }
   if (w.place) {
     if (!placeBarricade(p, w, o, fwd, yaw)) { if (!w.infinite) p.ammo[p.cur]++; return; }
     broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
@@ -907,6 +937,20 @@ function tick() {
   const zs = [...zombies.values()];
   for (const z of zs) {
     const cfg = items.zombies[z.type] || items.zombies.normal;
+    // Melee shove: slide with the stored push velocity, which decays with ~6.5/s.
+    if (z.px || z.pz) {
+      z.x += z.px * DT; z.z += z.pz * DT;
+      const damp = Math.pow(0.0015, DT);
+      z.px *= damp; z.pz *= damp;
+      if (Math.abs(z.px) + Math.abs(z.pz) < 0.05) z.px = z.pz = 0;
+      pushOut(z, 0.4 * cfg.scale);
+    }
+    // Stunned: no movement, no target, no attacks until the timer runs out.
+    if (z.stunUntil > now) {
+      z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
+      z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
+      continue;
+    }
     let target = null, bd = Infinity;
     for (const p of live) {
       const d = Math.hypot(p.pos[0] - z.x, p.pos[2] - z.z);
@@ -1015,6 +1059,7 @@ function tick() {
       const a = [z.id, z.type, r2(z.x), r2(z.z), r2(z.r), Math.round(z.hp), Math.round(z.maxHp)];
       a.push(z.y !== undefined ? r2(z.y) : null);
       a.push(z.mode || '');
+      a.push(z.stunUntil > now ? Math.round((z.stunUntil - now) / 100) / 10 : 0);
       return a;
     }),
     k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)]),

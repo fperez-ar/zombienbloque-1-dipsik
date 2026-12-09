@@ -135,5 +135,12 @@
     "label": "Wire barricade",
     "type": "weapon",
     "weapon": "barricade_wire"
+  },
+  "hammer": {
+    "ammo": 0,
+    "color": "#c8a15a",
+    "label": "Sledgehammer",
+    "type": "weapon",
+    "weapon": "hammer"
   }
 }

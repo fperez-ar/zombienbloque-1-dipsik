@@ -972,7 +972,11 @@ const FIELD_HINTS = {
     thorns: 'Damage a zombie takes each time it melees this barricade.',
     w: 'Barricade width in meters.',
     d: 'Barricade thickness in meters.',
-    h: 'Barricade height in meters.'
+    h: 'Barricade height in meters.',
+    melee: 'Swing at everything in a cone in front of the player instead of shooting.',
+    arc: 'Melee cone width in degrees (110 = 55 degrees each side of the crosshair).',
+    knockback: 'Meters of knockback per melee hit.',
+    stun: 'Seconds a melee hit stuns a zombie (it cannot move or attack).'
   },
   zombies: {
     hp: 'Health multiplier relative to the base zombie.',

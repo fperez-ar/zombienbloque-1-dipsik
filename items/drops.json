@@ -3,6 +3,11 @@
   "lifetime": 30,
   "table": [
     {
+      "item": "hammer",
+      "minWave": 0,
+      "weight": 10
+    },
+    {
       "item": "ammo_box",
       "weight": 30
     },

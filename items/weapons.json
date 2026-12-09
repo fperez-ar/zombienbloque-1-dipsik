@@ -154,5 +154,25 @@
     "startAmmo": 3,
     "w": 3.4,
     "thorns": 9
+  },
+  "hammer": {
+    "adsTime": 0.12,
+    "arc": 110,
+    "auto": false,
+    "color": "#c8a15a",
+    "damage": 55,
+    "infinite": true,
+    "knockback": 3,
+    "len": 0.9,
+    "maxAmmo": 0,
+    "melee": true,
+    "name": "Sledgehammer",
+    "pellets": 1,
+    "pitch": 90,
+    "range": 2.8,
+    "rate": 1.1,
+    "spread": 0,
+    "startAmmo": 0,
+    "stun": 1.6
   }
 }
