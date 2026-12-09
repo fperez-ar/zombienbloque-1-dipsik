@@ -721,6 +721,72 @@ function aimAssist(dt) {
   pitch = Math.max(-1.5, Math.min(1.5, pitch + dpitch * k));
 }
 
+// ---------- touch controls ----------
+const touchMove = { x: 0, z: 0 };
+let tStickId = null, tLookId = null, tLookX = 0, tLookY = 0;
+function applyTouchUi() {
+  const el = $('touch');
+  if (el) el.classList.toggle('show', settings.touch && joined && !paused);
+  const box = $('s-touch');
+  if (box) box.checked = settings.touch;
+}
+const tStick = $('t-stick'), tLook = $('t-look');
+function tStickMove(e) {
+  const r = tStick.getBoundingClientRect(), rad = r.width / 2;
+  let dx = (e.clientX - (r.left + rad)) / rad, dy = (e.clientY - (r.top + rad)) / rad;
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  tStick.firstElementChild.style.transform = `translate(${dx * rad * .55}px, ${dy * rad * .55}px)`;
+  touchMove.x = dx; touchMove.z = -dy;
+}
+function tStickEnd() {
+  tStickId = null; touchMove.x = 0; touchMove.z = 0;
+  tStick.firstElementChild.style.transform = '';
+}
+tStick.addEventListener('pointerdown', e => {
+  if (tStickId !== null) return;
+  e.preventDefault();
+  tStickId = e.pointerId; tStick.setPointerCapture(e.pointerId); tStickMove(e);
+});
+tStick.addEventListener('pointermove', e => { if (e.pointerId === tStickId) tStickMove(e); });
+tStick.addEventListener('pointerup', e => { if (e.pointerId === tStickId) tStickEnd(); });
+tStick.addEventListener('pointercancel', e => { if (e.pointerId === tStickId) tStickEnd(); });
+tLook.addEventListener('pointerdown', e => {
+  if (tLookId !== null) return;
+  e.preventDefault();
+  tLookId = e.pointerId; tLookX = e.clientX; tLookY = e.clientY;
+  tLook.setPointerCapture(e.pointerId);
+});
+tLook.addEventListener('pointermove', e => {
+  if (e.pointerId !== tLookId) return;
+  const sens = 0.0042 * settings.sensitivity * (adsHeld ? settings.adsSensitivity : 1);
+  yaw -= (e.clientX - tLookX) * sens;
+  pitch = Math.max(-1.5, Math.min(1.5, pitch - (e.clientY - tLookY) * sens));
+  tLookX = e.clientX; tLookY = e.clientY;
+});
+const tLookEnd = e => { if (e.pointerId === tLookId) tLookId = null; };
+tLook.addEventListener('pointerup', tLookEnd);
+tLook.addEventListener('pointercancel', tLookEnd);
+function tButton(id, press, release) {
+  const el = $(id);
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    el.classList.add('on'); press();
+  });
+  const end = () => { el.classList.remove('on'); release?.(); };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', end);
+}
+tButton('t-fire', () => { fireHeld = true; fireEdge = true; }, () => { fireHeld = false; });
+tButton('t-ads', () => { adsHeld = true; }, () => { adsHeld = false; });
+tButton('t-jump', () => { keys.jump = true; }, () => { keys.jump = false; });
+tButton('t-sprint', () => { keys.sprint = true; }, () => { keys.sprint = false; });
+tButton('t-prev', () => cycleWeapon(-1));
+tButton('t-next', () => cycleWeapon(1));
+tButton('t-pause', () => togglePause());
+
 // ---------- homing missile lock ----------
 const LOCK_TIME = .3, LOCK_CONE = .055;
 const missileLock = { id: null, t: 0, on: false };
