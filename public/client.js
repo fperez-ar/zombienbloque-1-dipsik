@@ -12,7 +12,7 @@ const waveModText = m => {
   const t = typeof m === 'string' ? m : m.target;
   return `increased ${t === 'bird' ? 'birds' : t === 'normal' ? 'normal zombies' : `${t} zombies`}`;
 };
-const players = new Map(), zombies = new Map(), pickups = new Map(), rockets = new Map();
+const players = new Map(), zombies = new Map(), pickups = new Map(), rockets = new Map(), barricades = new Map();
 let roster = [];
 
 // ---------- three.js setup ----------
@@ -59,8 +59,18 @@ function prep(root) {
 }
 function weaponProp(name, scale = 1) {
   let m;
-  if (assets[name]) m = assets[name].clone(true);
-  else {
+  const src = items?.weapons?.[name]?.model || name;
+  if (assets[src]) m = assets[src].clone(true);
+  else if (name === 'barricade') {
+    const w = items?.weapons?.barricade || {};
+    m = new THREE.Group();
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(.34, .26, .07), lambert(w.color || '#b07a3f'));
+    panel.position.y = .13; m.add(panel);
+    for (const sx of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(.05, .34, .1), lambert('#5d4023'));
+      post.position.set(sx * .16, .17, 0); m.add(post);
+    }
+  } else {
     const w = items?.weapons?.[name] || items?.pickups?.[name];
     m = new THREE.Mesh(new THREE.BoxGeometry(.1, .12, .5), lambert(w?.color || '#888'));
   }
@@ -154,6 +164,7 @@ function buildWorld(obstacles) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat); m.position.set(x, wallBase + h / 2, z); worldGroup.add(m);
   }
   for (const b of obstacles) {
+    if (b.bid) continue;
     const flat = b.kind === 'road' || b.kind === 'water';
     const base = b.y || 0;
     const rot = -(b.rot || 0) * Math.PI / 180;
@@ -360,6 +371,7 @@ function onSnap(m) {
     }
     for (const [id, e] of rockets) if (!rseen.has(id)) { scene.remove(e.mesh); rockets.delete(id); }
   }
+  if (Array.isArray(m.b)) syncBarricades(m.b);
   updateScoreboard();
 }
 
@@ -379,6 +391,47 @@ function addTracer(from, to) {
   const line = new THREE.Line(geo, mat); scene.add(line); tracers.push({ line, life: .08 });
 }
 const NEG_Z = new THREE.Vector3(0, 0, -1);
+function makeBarricade(key) {
+  const w = items?.weapons?.[key] || {};
+  const bw = +w.w || 3.4, bd = +w.d || 0.55, bh = +w.h || 2.2;
+  const g = new THREE.Group();
+  const wood = lambert(w.color || '#b07a3f'), dark = lambert('#5d4023');
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(bw, bh * .82, bd), wood);
+  panel.position.y = bh * .41; g.add(panel);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(.22, bh, .22), dark);
+    post.position.set(sx * (bw / 2 - .11), bh / 2, 0); g.add(post);
+  }
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(bw, .16, bd + .14), dark);
+  cap.position.y = bh + .08; g.add(cap);
+  const bar = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x7dff9e, depthTest: true, depthWrite: false }));
+  bar.center.set(0, .5); bar.position.set(-bw * .3, bh + .5, 0); bar.scale.set(bw * .6, .12, 1); g.add(bar);
+  return { mesh: g, bar, block: null };
+}
+function syncBarricades(list) {
+  const seen = new Set();
+  for (const [id, key, x, z, rot, pct] of list) {
+    seen.add(id);
+    let e = barricades.get(id);
+    if (!e) {
+      e = makeBarricade(key);
+      e.block = { x, z, rot, w: +items?.weapons?.[key]?.w || 3.4, d: +items?.weapons?.[key]?.d || .55, h: +items?.weapons?.[key]?.h || 2.2, kind: 'barricade', solid: true, bid: id, y: terrainHeight(x, z) };
+      e.mesh.position.set(x, e.block.y, z);
+      e.mesh.rotation.y = -(rot || 0) * Math.PI / 180;
+      worldGroup.add(e.mesh);
+      if (!obstacles.some(o => o.bid === id)) obstacles.push(e.block);
+      barricades.set(id, e);
+    }
+    const hp = Math.max(0, Math.min(100, pct ?? 100));
+    e.bar.scale.x = Math.max(.02, e.block.w * .6 * hp / 100);
+    e.bar.material.color.set(hp > 50 ? 0x7dff9e : hp > 25 ? 0xffd166 : 0xff3b3b);
+  }
+  for (const [id, e] of barricades) if (!seen.has(id)) {
+    worldGroup.remove(e.mesh);
+    obstacles = obstacles.filter(o => o.bid !== id);
+    barricades.delete(id);
+  }
+}
 function makeRocketMesh() {
   return assets.rocket_proj ? assets.rocket_proj.clone(true)
     : new THREE.Mesh(new THREE.BoxGeometry(.14, .14, .7), lambert('#ff7a3d'));
@@ -839,6 +892,7 @@ function onMessage(m) {
       break;
     case 'map':
       arena = m.arena; obstacles = m.obstacles; terrain = m.map?.terrain || null; buildWorld(obstacles);
+      barricades.clear();
       mapName = m.map?.name || '';
       if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = terrainHeight(pos.x, pos.z); vy = 0; }
       break;
@@ -857,6 +911,8 @@ function onMessage(m) {
       setTimeout(() => { $('vig').style.boxShadow = 'inset 0 0 160px 40px rgba(255,0,30,0)'; }, 150);
       rumble(.8, .8, 150); beep(70, .15, 'sawtooth', .08); break;
     case 'boom': explodeFx(m.x, m.y, m.z, m.r, m.color); beep(80, .25, 'sawtooth', .09); break;
+    case 'bdown': burst(new THREE.Vector3(m.x, m.y, m.z), m.color || '#b07a3f'); beep(120, .18, 'sawtooth', .06); break;
+    case 'placed': beep(300, .06, 'sine', .05); break;
     case 'fx': {
       const w = items.weapons[m.w];
       const mine = m.id === myId;

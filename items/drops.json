@@ -59,6 +59,11 @@
       "item": "nuke",
       "minWave": 3,
       "weight": 2
+    },
+    {
+      "item": "barricade",
+      "minWave": 1,
+      "weight": 10
     }
   ]
 }

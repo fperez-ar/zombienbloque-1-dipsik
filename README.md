@@ -195,7 +195,23 @@ an enemy, and damages every zombie inside `radius` with linear falloff. Fields:
 | `projectileLife` | optional lifetime cap, seconds (default 8) |
 | `startAmmo`, `maxAmmo` | ammo carried and ammo cap |
 
-Rockets only damage enemies. `rocket` is the built-in example.
+Rockets damage enemies and barricades. `rocket` is the built-in example.
+
+
+### Placeable weapons
+
+A weapon with `"place": true` builds a barricade where the player aims instead
+of firing. One ammo is spent per barricade. The placement ray stops at the first
+solid block; aiming at a wall drops the barricade on the ground in front of it.
+A barricade is solid world geometry: it blocks players, zombies, bullets and
+rockets, and zombies behind it melee it until it breaks. `hp` is the barricade
+health; `w`, `d` and `h` are its size in meters; `placeRange` is the maximum
+placement distance. `color` tints the wood. `barricade` is the built-in example
+and drops from the drop table like any weapon.
+
+Barricades last until they are destroyed or the game restarts. The server sends
+their positions and health percentage in the snapshot; the client draws a health
+bar above each one.
 
 ## Models
 

@@ -90,5 +90,12 @@
     "label": "Sniper",
     "type": "weapon",
     "weapon": "sniper"
+  },
+  "barricade": {
+    "ammo": 2,
+    "color": "#b07a3f",
+    "label": "Barricade",
+    "type": "weapon",
+    "weapon": "barricade"
   }
 }

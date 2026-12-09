@@ -92,5 +92,25 @@
     "rate": 0.8,
     "spread": 0,
     "startAmmo": 10
+  },
+  "barricade": {
+    "auto": false,
+    "adsTime": 0.18,
+    "color": "#b07a3f",
+    "damage": 0,
+    "d": 0.55,
+    "h": 2.2,
+    "hp": 400,
+    "len": 0.65,
+    "maxAmmo": 6,
+    "name": "Barricade",
+    "pellets": 1,
+    "pitch": 180,
+    "place": true,
+    "placeRange": 14,
+    "rate": 1.5,
+    "spread": 0,
+    "startAmmo": 3,
+    "w": 3.4
   }
 }

@@ -326,6 +326,70 @@ function pushOut(o, r) {
   }
 }
 
+/* Placeable barricades. Each one is a solid block pushed into `obstacles`
+   so bullets, rockets, players and zombies all treat it as world geometry. */
+const barricades = new Map();
+function barricadeBlock(def, id, x, z, rot, y) {
+  return {
+    x, z,
+    w: Math.max(0.3, num(def.w, 3)), d: Math.max(0.2, num(def.d, 0.55)), h: Math.max(0.3, num(def.h, 2.2)),
+    rot, kind: 'barricade', c: 0, solid: true, y, bid: id
+  };
+}
+function dropBarricade(id) {
+  const b = barricades.get(id);
+  if (!b) return;
+  barricades.delete(id);
+  const i = obstacles.indexOf(b.block);
+  if (i >= 0) obstacles.splice(i, 1);
+  broadcast({ t: 'bdown', x: r2(b.block.x), y: r2(b.block.y), z: r2(b.block.z), color: b.color });
+}
+function clearBarricades() {
+  for (const id of [...barricades.keys()]) {
+    const b = barricades.get(id);
+    barricades.delete(id);
+    const i = obstacles.indexOf(b.block);
+    if (i >= 0) obstacles.splice(i, 1);
+  }
+}
+function damageBarricade(b, dmg) {
+  if (!b || !dmg || !barricades.has(b.id)) return false;
+  b.hp -= dmg;
+  if (b.hp > 0) return false;
+  dropBarricade(b.id);
+  return true;
+}
+function placeBarricade(p, w, o, fwd, yaw) {
+  const maxR = num(w.placeRange, num(w.range, 14));
+  let best = maxR, blocked = false;
+  if (fwd[1] < -1e-4) best = Math.min(best, -o[1] / fwd[1]);
+  for (const b of obstacles) {
+    if (b.solid === false) continue;
+    const t = blockRay(b, o, fwd);
+    if (t >= 0 && t < best) { best = t; blocked = true; }
+  }
+  // Aiming at a wall drops the barricade on the ground just in front of it.
+  if (blocked) best = Math.max(0.7, best - 0.45);
+  let x = o[0] + fwd[0] * best, z = o[2] + fwd[2] * best;
+  const dx = x - p.pos[0], dz = z - p.pos[2], dv = Math.hypot(dx, dz);
+  if (dv < 1.2) {
+    x = dv > 1e-4 ? p.pos[0] + dx / dv * 1.2 : p.pos[0];
+    z = dv > 1e-4 ? p.pos[2] + dz / dv * 1.2 : p.pos[2] - 1.2;
+  }
+  x = Math.max(-arena + 1, Math.min(arena - 1, x));
+  z = Math.max(-arena + 1, Math.min(arena - 1, z));
+  for (const b of barricades.values()) if (Math.hypot(b.block.x - x, b.block.z - z) < 1) return false;
+  const rot = ((-yaw * 180 / Math.PI) % 360 + 360) % 360;
+  const y = heightAt(map.terrain, x, z);
+  const id = nextId++;
+  const hp = Math.max(1, num(w.hp, 300));
+  const block = barricadeBlock(w, id, r2(x), r2(z), rot, r2(y));
+  barricades.set(id, { id, key: p.cur, block, hp, maxHp: hp, color: w.color || '#b07a3f' });
+  obstacles.push(block);
+  broadcast({ t: 'placed', id, key: p.cur, x: r2(x), y: r2(y), z: r2(z), rot, color: w.color || '#b07a3f' });
+  return true;
+}
+
 function blockRay(b, o, d) {
   const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
   const wx = o[0] - b.x, wz = o[2] - b.z;
@@ -409,7 +473,7 @@ function endWave() {
 }
 function resetGame() {
   game.n = 0; game.state = 'intermission'; game.timer = 5; clearEffects();
-  zombies.clear(); rockets.length = 0; spawnMapItems();
+  zombies.clear(); rockets.length = 0; clearBarricades(); spawnMapItems();
   for (const p of players.values()) { resetPlayer(p, true); send(p, { t: 'restart', spawn: p.pos }); }
   toast('New game');
 }
@@ -603,6 +667,11 @@ function shoot(p, m) {
   const o = [p.pos[0], p.pos[1] + 1.6, p.pos[2]];
   const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
   const mult = now < gfx.dmgUntil ? gfx.dmgMult : 1;
+  if (w.place) {
+    if (!placeBarricade(p, w, o, fwd, yaw)) { if (!w.infinite) p.ammo[p.cur]++; return; }
+    broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
+    return;
+  }
   if (w.projectile) {
     const speed = num(w.projectileSpeed, 22);
     // Life defaults to the configured range so `range` governs projectiles too.
@@ -617,17 +686,17 @@ function shoot(p, m) {
     return;
   }
   const ends = []; let anyHit = false, anyHead = false, anyKill = false;
-  const damage = new Map();
+  const damage = new Map(), blockDamage = new Map();
 
   for (let i = 0; i < (w.pellets || 1); i++) {
     const d = [fwd[0] + (Math.random() - .5) * 2 * w.spread, fwd[1] + (Math.random() - .5) * 2 * w.spread, fwd[2] + (Math.random() - .5) * 2 * w.spread];
     const len = Math.hypot(...d); d[0] /= len; d[1] /= len; d[2] /= len;
-    let best = w.range, hit = null, head = false;
+    let best = w.range, hit = null, head = false, block = null;
     if (d[1] < 0) best = Math.min(best, -o[1] / d[1]);
     for (const b of obstacles) {
       if (b.solid === false) continue;
       const t = blockRay(b, o, d);
-      if (t >= 0 && t < best) best = t;
+      if (t >= 0 && t < best) { best = t; block = b; }
     }
     for (const z of zombies.values()) {
       const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
@@ -635,26 +704,32 @@ function shoot(p, m) {
       if (cfg.fly) {
         const hw = 0.5 * s, hh = 0.3 * s;
         const tb = rayBox(o, d, [z.x - hw, zy - hh, z.z - hw], [z.x + hw, zy + hh, z.z + hw]);
-        if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
+        if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; block = null; }
         continue;
       }
       const hw = num(cfg.hitWidth, 0.35) * s, hd = num(cfg.hitDepth, 0.35) * s;
       const top = num(cfg.hitHeight, 1.9) * s, headH = num(cfg.headHeight, 0.5) * s;
       const th = rayBox(o, d, [z.x - hw * .72, zy + top - headH, z.z - hd * .72], [z.x + hw * .72, zy + top, z.z + hd * .72]);
-      if (th >= 0 && th < best) { best = th; hit = z; head = true; }
+      if (th >= 0 && th < best) { best = th; hit = z; head = true; block = null; }
       const tb = rayBox(o, d, [z.x - hw, zy, z.z - hd], [z.x + hw, zy + top - headH, z.z + hd]);
-      if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; }
+      if (tb >= 0 && tb < best) { best = tb; hit = z; head = false; block = null; }
     }
     ends.push([r2(o[0] + d[0] * best), r2(o[1] + d[1] * best), r2(o[2] + d[2] * best)]);
     if (hit) {
       anyHit = true; anyHead = anyHead || head;
       damage.set(hit, (damage.get(hit) || 0) + w.damage * (head ? 2 : 1) * mult);
       p.score += head ? 15 : 10;
+    } else if (block && block.bid !== undefined) {
+      blockDamage.set(block, (blockDamage.get(block) || 0) + w.damage * mult);
     }
   }
   for (const [z, dmg] of damage) {
     z.hp -= dmg;
     if (z.hp <= 0) { killZombie(z, p, false); anyKill = true; }
+  }
+  for (const [b, dmg] of blockDamage) {
+    const bar = barricades.get(b.bid);
+    if (bar && damageBarricade(bar, dmg)) anyHit = true;
   }
   broadcast({ t: 'fx', id: p.id, from: o, to: ends, w: p.cur });
   if (anyHit) send(p, { t: 'hit', head: anyHead, kill: anyKill });
@@ -711,6 +786,13 @@ function explodeRocket(r, at) {
     if (dmg <= 0) continue;
     z.hp -= dmg; anyHit = true;
     if (z.hp <= 0) { killZombie(z, owner, false); anyKill = true; }
+  }
+  for (const b of [...barricades.values()]) {
+    const blk = b.block;
+    const d = Math.hypot(blk.x - at[0], (blk.y || 0) + blk.h / 2 - at[1], blk.z - at[2]);
+    if (d >= R) continue;
+    const dmg = r.damage * (1 - d / R);
+    if (dmg > 0 && damageBarricade(b, dmg)) anyHit = true;
   }
   broadcast({ t: 'boom', id: r.id, x: r2(at[0]), y: r2(at[1]), z: r2(at[2]), r: R, color: r.color });
   if (owner && (anyHit || anyKill)) send(owner, { t: 'hit', head: false, kill: anyKill });
@@ -826,10 +908,19 @@ function tick() {
       if (od > 0 && od < 0.8) { z.x += ox / od * 0.04; z.z += oz / od * 0.04; }
     }
     pushOut(z, 0.4 * cfg.scale);
+    // A barricade in the way gets meleed instead of the player behind it.
+    let blk = null, bdist = Infinity;
+    for (const b of barricades.values()) {
+      const d = Math.hypot(b.block.x - z.x, b.block.z - z.z) - Math.max(b.block.w, b.block.d) / 2;
+      if (d < bdist) { bdist = d; blk = b; }
+    }
+    const hittingBarricade = cfg.behavior !== 'charge' && blk && bdist < reach + 0.4 && bdist <= bd;
     z.x = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.x));
     z.z = Math.max(-arena + 0.5, Math.min(arena - 0.5, z.z));
     z.r = Math.atan2(-dx, -dz);
-    if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000 / bt) { z.last = now; hurt(target, cfg.damage, zombieLabel(z)); }
+    if (hittingBarricade) {
+      if (now - z.last > 1000 / bt) { z.last = now; damageBarricade(blk, cfg.damage || 8); }
+    } else if (cfg.behavior !== 'charge' && bd < reach && now - z.last > 1000 / bt) { z.last = now; hurt(target, cfg.damage, zombieLabel(z)); }
   }
 
   for (const k of [...pickups.values()]) {
@@ -864,6 +955,7 @@ function tick() {
       return a;
     }),
     k: [...pickups.values()].map(k => [k.id, k.item, r2(k.x), r2(k.z)]),
+    b: [...barricades.values()].map(b => [b.id, b.key, r2(b.block.x), r2(b.block.z), r2(b.block.rot), Math.max(0, Math.round(b.hp / b.maxHp * 100))]),
     r: rockets.map(r => [r.id, r2(r.x), r2(r.y), r2(r.z), r2(r.vx), r2(r.vy), r2(r.vz)])
   });
   for (const p of players.values()) {
