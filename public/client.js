@@ -599,6 +599,7 @@ function applySettings() {
   gunMesh.scale.x = settings.leftHand ? -1 : 1;
   const fovSlider = $('s-fov');
   if (fovSlider) { fovSlider.disabled = perk === 'sniper'; $('s-fovv').textContent = perk === 'sniper' ? 'locked 60' : settings.fov; }
+  applyTouchUi();
 }
 applySettings();
 function actionFor(code) {
