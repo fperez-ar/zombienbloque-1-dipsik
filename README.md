@@ -312,12 +312,15 @@ centre offset), `doors`/`back` (`[xCentre, halfWidth, top]` per opening) and
 `levels` (interior storeys). Wall, lintel and roof parts stop movement and
 bullets (`blockRay`), so you can shoot in and out of the doorways.
 
-Interiors are generated, never modelled — no furniture. `client.js` stacks
-`levels` floor slabs capped so a storey never gets shorter than the player
-(`MIN_STOREY`), i.e. tall blocks get more floors than short ones. One straight
-ramp per storey runs along alternating side walls, and every slab is open over
-the ramp that arrives there, so you can walk up and down between floors. Zombies
-stay on the ground floor: the server has no stair pathing.
+Interiors are generated, never modelled — no furniture. `interiorLevels()` in
+`public/metrics.js` turns the model band count into storeys: bands are capped so
+a storey never gets shorter than the player (`MIN_STOREY`), then thinned by
+`STOREY_SCALE` (1.5), so each storey is 50% taller and tall blocks get fewer
+floors than the model has window bands. One straight ramp per storey runs along
+alternating side walls, and every slab is open over the ramp that arrives
+there, so you can walk up and down between floors. Walkers path through the
+doorways (`doorGoal`) and up the ramps (`rampGoal`) after a player on an upper
+floor.
 
 ## Maps
 **Maps…** lists them, creates a blank one, loads one into the editor, sets the

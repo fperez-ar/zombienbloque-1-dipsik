@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILDING_MODELS } from './buildings.js';
-import { STEP_UP, MIN_STOREY, WALK_IN } from './metrics.js';
+import { STEP_UP, WALK_IN, interiorLevels } from './metrics.js';
 
 const $ = id => document.getElementById(id);
 let ws, myId = null, items = null, arena = 30, joined = false, mapName = '', spawnPos = { x: 0, z: 0 };
@@ -969,8 +969,7 @@ function enterGeom(b, e) {
   // interior: floor slabs + a switchback stair (one straight ramp per storey,
   // alternating side walls); each slab is open over the ramp that arrives there
   const iw = Math.max(.15, hw - tx), id = Math.max(.15, hd - tz);
-  const fit = Math.max(1, Math.floor(top / MIN_STOREY));
-  const lv = Math.max(1, Math.min(e.levels || 1, fit));
+  const lv = interiorLevels(e.levels, top);
   const sh = top / lv, sw = iw * .5;
   const ramps = [], slabs = [];
   for (let j = 0; j < lv - 1; j++) {

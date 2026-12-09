@@ -120,6 +120,95 @@ test('a house doorway is walkable at head height, its walls are not', () => {
   }
 });
 
+// Apply a one-building map for the navigation tests below.
+function shellMap(id, block) {
+  const before = server.activeId;
+  server.saveMap(id, { ...server.map, name: id, blocks: [block], playerSpawns: [], zombieSpawns: [], itemSpawns: [] });
+  assert.equal(server.applyMapFile(id), true);
+  return before;
+}
+
+const HOUSE = { model: 'house_a', x: 0, z: 0, w: 10, d: 10, h: 7.5, kind: 'building' };
+
+test('only the space inside the walls counts as inside a building', () => {
+  const before = shellMap('inside-probe', HOUSE);
+  try {
+    // 4.9 is inside the 10x10 footprint but outside the 8.2x8.2 walled envelope
+    assert.equal(server.buildingAt({ x: 0, z: 4.9, y: 0 }), null, 'the ring outside the walls is outdoors');
+    assert.equal(server.shellAtPoint(0, 1.6, 4.9), null);
+    assert.ok(server.buildingAt({ x: 0, z: 3, y: 0 }), 'the room is indoors');
+    assert.ok(server.shellAtPoint(0, 1.6, 3), 'and a player in it is a target to walk to');
+  } finally {
+    server.applyMapFile(before);
+  }
+});
+
+test('the door goal crosses the threshold instead of parking outside', () => {
+  const g = server.doorGoal({ x: 0, z: 5.2, y: 0 }, HOUSE, false);
+  assert.ok(g.z < 4.1, `goal z ${g.z.toFixed(2)} is past the outer face, not 1 m in front of it`);
+  assert.ok(Math.abs(g.x) < 0.1, 'dead ahead of the door');
+  const far = server.doorGoal({ x: 0, z: 14, y: 0 }, HOUSE, false);
+  assert.ok(far.z > 4.2, 'from a distance the walker lines up outside first');
+  const side = server.doorGoal({ x: 14, z: 0, y: 0 }, HOUSE, false);
+  assert.ok(side.x > 4.6, 'from the side it rounds the corner');
+  const back = server.doorGoal({ x: 0, z: -12, y: 0 }, HOUSE, false);
+  assert.ok(back.z < -4.1, 'from behind it heads for the back corner first');
+});
+
+test('walkers enter a house from every side and reach a player inside', () => {
+  const before = shellMap('enter-probe', HOUSE);
+  const savedSpawn = server.game.toSpawn;
+  server.game.toSpawn = 0;                  // no extra spawns: one walker, deterministic
+  const savedPos = me.pos;
+  try {
+    for (const [sx, sz] of [[0, 12], [0, -12], [-14, 0], [14, 2], [-12, -9]]) {
+      server.zombies.clear();
+      me.pos = [0, 1.6, 0];
+      const z = zombie({ x: sx, z: sz, hp: 900, maxHp: 900 });
+      let t = -1;
+      for (let i = 0; i < 500 && t < 0; i++) {
+        server.tick();
+        if (server.buildingAt(z) === server.map.blocks[0]) t = i;
+      }
+      assert.ok(t >= 0, `walker from ${sx},${sz} stalls at ${z.x.toFixed(1)},${z.z.toFixed(1)}`);
+    }
+  } finally {
+    server.game.toSpawn = savedSpawn;
+    me.pos = savedPos;
+    server.zombies.clear();
+    server.applyMapFile(before);
+  }
+});
+
+test('generated storeys are 50% taller, so tall blocks get fewer floors', () => {
+  const b = { model: 'apartment', x: 0, z: 0, w: 14, d: 13, h: 27 };
+  const c = server.enterParts(b);
+  assert.equal(c.surf.ramps.length, 4, '5 storeys: one ramp per gap');
+  const sh = c.surf.ramps[0].y1 - c.surf.ramps[0].y0;
+  assert.ok(sh > 4.6 && sh < 5.0, `storey height ${sh}`);
+  const house = server.enterParts({ model: 'house_a', x: 0, z: 0, w: 10, d: 10, h: 7.5 });
+  assert.equal(house.surf.ramps.length, 0, 'single-storey houses stay single-storey');
+});
+
+test('walkers climb to a player on an upper storey', () => {
+  const before = shellMap('floor-probe', { model: 'apartment', x: 0, z: 0, w: 14, d: 13, h: 27, kind: 'building' });
+  const savedSpawn = server.game.toSpawn;
+  server.game.toSpawn = 0;
+  const savedPos = me.pos;
+  try {
+    me.pos = [0, 1.6 + 6, 0];               // second storey
+    const z = zombie({ x: 0, z: 12, hp: 900, maxHp: 900 });
+    let up = false;
+    for (let i = 0; i < 600 && !up; i++) { server.tick(); up = z.y > 3; }
+    assert.ok(up, `walker stayed at y ${z.y.toFixed(2)}`);
+  } finally {
+    server.game.toSpawn = savedSpawn;
+    me.pos = savedPos;
+    server.zombies.clear();
+    server.applyMapFile(before);
+  }
+});
+
 test('walkGround follows the terrain and drops off building edges', () => {
   assert.equal(server.walkGround(0, 0, 0), 0);
   const terrain = { cols: 2, rows: 2, size: 40, heights: [3, 3, 3, 3] };

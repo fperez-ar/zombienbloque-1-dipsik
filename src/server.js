@@ -15,7 +15,7 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 12)) {
   console.error(`Node >= 22.12 required, running ${process.versions.node}. Run "nvm use" (see .nvmrc).`);
   process.exit(1);
 }
-const { WALK_IN, MIN_STOREY, STEP_UP } = require('../public/metrics.js');
+const { WALK_IN, STEP_UP, interiorLevels } = require('../public/metrics.js');
 
 const PORT = +process.env.PORT || 3000;
 const LOG_LEVEL = (process.env.LOG_LEVEL || 'info').toLowerCase();
@@ -110,7 +110,7 @@ function enterParts(b) {
   // interior floors + stair ramps: no collision needed (the client walks them),
   // but they must stop bullets and line of sight between storeys
   const iw = Math.max(.15, hw - tx), id = Math.max(.15, hd - tz);
-  const lv = Math.max(1, Math.min(e.levels || 1, Math.max(1, Math.floor(top / MIN_STOREY))));
+  const lv = interiorLevels(e.levels, top);
   const sh = top / lv, sw = iw * .5, floors = [], slabs = [], ramps = [];
   for (let j = 0; j < lv - 1; j++) {
     const left = j % 2 === 0;
@@ -130,7 +130,9 @@ function enterParts(b) {
   ];
   c = {
     parts, floors,
-    surf: { slabs, ramps, id, ox, oy, doors: doorList, hd },
+    // iw/id: interior half extents (inside the walls), hw/hd: walled envelope,
+    // tz: wall thickness along z - doors and navigation need all of them
+    surf: { slabs, ramps, iw, id, hw, hd, tz, ox, oy, doors: doorList },
     walk: parts.filter(p => p[4] < WALK_IN).map(p => p.slice(0, 4))
   };
   enterCache.set(b, c);
@@ -543,12 +545,18 @@ function walkStep(z, tx, tz, len, r) {
 }
 
 // Enterable building the walker is inside, if any.
+// Inside the walls, not just inside the footprint: the band between the walls
+// and the block bounds is still outside, and a walker that counts as "inside"
+// there stops heading for a door and rubs along the wall instead.
+function inShell(s, lx, lz) {
+  return Math.abs(lx - s.ox) <= s.iw && Math.abs(lz - s.oy) <= s.id;
+}
 function buildingAt(z) {
   for (const b of nearBlocks(z.x, z.z)) {
     const c = b.model && shellOf(b);
     if (!c || !c.surf) continue;
     const [lx, lz] = toLocal(b, z.x, z.z);
-    if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) continue;
+    if (!inShell(c.surf, lx, lz)) continue;
     if (z.y >= blockBaseY(b) + b.h - 0.05) continue;
     return b;
   }
@@ -560,30 +568,48 @@ function shellAtPoint(x, y, z) {
     const c = b.model && shellOf(b);
     if (!c || !c.surf) continue;
     const [lx, lz] = toLocal(b, x, z);
-    if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) continue;
+    if (!inShell(c.surf, lx, lz)) continue;
     const base = blockBaseY(b);
     if (y < base + 1 || y > base + b.h - 0.3) continue;
     return b;
   }
   return null;
 }
-// Nearest door of `b`: a point just outside it, or just inside once through.
+// Nearest door of `b`, as a waypoint outside it. The goal must change once the
+// walker is at the mouth (aim through the doorway), otherwise it parks 1 m out
+// in front of the door and never enters. Behind or beside the envelope it first
+// aims for the corner on its own side - steering alone cannot round a block.
 function doorGoal(z, b, leave) {
   if (!b) return null;
-  const c = shellOf(b), doors = c && c.surf && c.surf.doors;
-  if (!doors || !doors.length) return null;
+  const c = shellOf(b), s = c && c.surf;
+  if (!s || !s.doors.length) return null;
   const [lx, lz] = toLocal(b, z.x, z.z);
-  const oy = c.surf.oy;
-  const inside = Math.abs(lz - oy) < c.surf.hd - 0.4;
-  let d = doors[0], bd = Infinity;
-  for (const q of doors) {
+  let d = s.doors[0], bd = Infinity;
+  for (const q of s.doors) {
     const dd = Math.hypot(q[0] - lx, q[1] - lz);
     if (dd < bd) { bd = dd; d = q; }
   }
-  const s = d[1] - oy >= 0 ? 1 : -1;
-  const gz = leave ? d[1] + s * 1.4 : inside ? d[1] - s * 0.8 : d[1] + s * 1.0;
+  const n = d[1] - s.oy >= 0 ? 1 : -1;        // face the door is on
+  const dep = (lz - s.oy) * n;                // + on that face, - behind the block
+  const lat = lx - d[0];
+  const side = lx >= s.ox ? 1 : -1;
+  const room = d[1] - n * (s.tz + 0.6);       // 0.6 m past the inner wall face
+  const inside = Math.abs(lx - s.ox) <= s.iw && Math.abs(lz - s.oy) <= s.id;
+  let gx = d[0], gz;
+  if (leave) {
+    if (!inside) return null;                 // already outside
+    gz = d[1] + n * 1.6;                      // out through the door
+  } else if (inside) gz = room;               // already in the room
+  else if (dep > s.hd) {                                    // in front of the door face
+    if (dep > s.hd + 1.6 || Math.abs(lat) > 1.0) gz = d[1] + n * 1.2;   // line up with the door
+    else gz = room;                                         // at the mouth: cross the threshold
+  } else if (Math.abs(lx - s.ox) > s.hw) {                  // beside the block: round the front corner
+    gx = s.ox + side * (s.hw + 1); gz = s.oy + n * (s.hd + 1);
+  } else if (dep < -s.hd + s.tz) {                          // behind it: round the back corner first
+    gx = s.ox + side * (s.hw + 1); gz = s.oy - n * (s.hd + 1);
+  } else gz = room;
   const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-  return { x: b.x + d[0] * ca - gz * sa, z: b.z + d[0] * sa + gz * ca };
+  return { x: b.x + gx * ca - gz * sa, z: b.z + gx * sa + gz * ca };
 }
 // Waypoint on the next storey ramp: walk to the low end first, then up the
 // lane. Downwards it is the mirror image (high end first, then the low end).
@@ -1326,5 +1352,5 @@ module.exports = {
   pickType, spawnPoint, zombieSpawnPos, spawnMapItems, stepRockets, explodeRocket,
   sanitizeMap, sanitizeBlock, sanitizeTerrain, readMap, saveMap, listMaps,
   setActive, applyMapFile, enterParts, blockRay, blockedAt, walkGround, pushOut,
-  heightAt, BUILDING_MODELS
+  heightAt, BUILDING_MODELS, buildingAt, shellAtPoint, doorGoal, nearBlocks
 };
