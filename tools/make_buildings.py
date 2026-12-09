@@ -1,7 +1,7 @@
 # Low-poly building models for zumbi-blocks. Run inside Blender.
 # Every model is normalized: footprint 1x1 in Blender XY, base z=0, height z=1.
 # The game scales the model by the block (w, h, d). +X is the model front.
-import bpy, math, os
+import bpy, json, math, os
 from mathutils import Euler, Matrix
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'public', 'models', 'buildings')
@@ -27,11 +27,31 @@ def mat(name, hexcol, metal=0.0, rough=0.85, emit=None, strength=1.0):
     MATS[key] = m; return m
 
 PARTS = []
+ENTER = {}      # id -> enter spec written to public/buildings.enter.json
+_ENT = None     # enter declaration of the model being built (build units)
 def clear():
-    global PARTS
+    global PARTS, _ENT
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     PARTS = []
+    _ENT = None
+
+def set_enter(doors=(), back=(), eaves=None, wall=None, body=None, off=(0, 0), cut=True, levels=1):
+    """Declare how the game enters this building. Coordinates are in build units
+    (the same units the model is built in); fit_unit converts them to fractions.
+
+    doors/back: [x_centre, width, top] per opening on the front (-Y) / back (+Y)
+    wall. eaves: z where the outer walls stop (roof starts).
+    body (w, d): the walled envelope (not the outer bounds - awnings, balconies and
+    chimneys stick out past it). off: centre of that envelope. cut=False keeps the
+    boolean off for models that are already shells.
+    levels: interior storeys above ground (0 = one storey). The client caps this
+    so a storey never gets shorter than the player can stand in, then stacks a
+    floor slab + a stair ramp per level. Give tall models their window-band count.
+    """
+    global _ENT
+    _ENT = {'doors': [list(d) for d in doors], 'back': [list(d) for d in back], 'eaves': eaves,
+            'wall': wall, 'body': body, 'off': list(off), 'cut': cut, 'levels': levels}
 
 def box(loc, size, material, rot=(0, 0, 0)):
     bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
@@ -106,9 +126,11 @@ def fit_unit(name):
     xs = [p.x for p in bb]; ys = [p.y for p in bb]; zs = [p.z for p in bb]
     sx = max(xs) - min(xs); sy = max(ys) - min(ys); sz = max(zs) - min(zs)
     sxy = 1.0 / max(sx, sy, 1e-6)
+    cx = (max(xs) + min(xs)) / 2; cy = (max(ys) + min(ys)) / 2
     o.scale = (sxy, sxy, 1.0 / max(sz, 1e-6))
-    o.location = (-(max(xs) + min(xs)) / 2 * sxy, -(max(ys) + min(ys)) / 2 * sxy, -min(zs) / max(sz, 1e-6))
+    o.location = (-cx * sxy, -cy * sxy, -min(zs) / max(sz, 1e-6))
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    cut_enter(o, name, cx, cy, sz, sxy)
     bpy.ops.object.mode_set(mode='EDIT')
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.mesh.normals_make_consistent(inside=False)
@@ -117,6 +139,64 @@ def fit_unit(name):
     path = os.path.join(OUT, name + '.glb')
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_apply=True)
     print(f'{name}: {len(o.data.polygons)} polys -> {path}')
+
+# ---- enterable shells --------------------------------------------------
+# Every building is hollowed out so the game can walk inside: an interior void
+# plus a channel through each declared doorway. The fractions used to cut are
+# the same ones the client and server collide with (public/buildings.enter.json),
+# so geometry and collision cannot drift apart.
+WALL_T = 0.05   # wall thickness, model units (1 = block width)
+
+def _cutter(loc, size, material):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
+    c = bpy.context.object
+    c.scale = size
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    c.data.materials.append(material)   # cut faces take the model's wall material
+    return c
+
+def cut_enter(o, name, cx, cy, sz, sxy):
+    """Hollow the joined model and record its enter spec. Runs after normalize."""
+    ent = _ENT
+    if name == 'stairs' or not ent or ent['eaves'] is None or not ent['body']:
+        return
+    # fractions of the normalized model
+    top = ent['eaves'] / sz
+    fx = lambda v: round((v - cx) * sxy, 4)
+    fz = lambda v: round(v / sz, 4)
+    hw = round(ent['body'][0] / 2 * sxy, 4); hd = round(ent['body'][1] / 2 * sxy, 4)
+    ox, oy = (ent['off'][0] - cx) * sxy, (ent['off'][1] - cy) * sxy
+    doors = [[round((d[0] + ent['off'][0] - cx) * sxy, 4), round(d[1] * sxy / 2, 4), fz(d[2])] for d in ent['doors']]
+    back = [[round((d[0] + ent['off'][0] - cx) * sxy, 4), round(d[1] * sxy / 2, 4), fz(d[2])] for d in ent['back']]
+    wt = ent['wall'] or WALL_T
+    spec = {'halfW': hw, 'halfD': hd, 'wall': wt, 'top': round(top, 4), 'roof': 1.0,
+            'ox': round(ox, 4), 'oy': round(oy, 4), 'doors': doors, 'back': back,
+            'levels': max(1, int(ent['levels'] or 1))}
+    ENTER[name] = spec
+    if not ent['cut']:
+        return
+    ix, iy = max(.02, hw - wt), max(.02, hd - wt)
+    skin = o.data.materials[0] if len(o.data.materials) else None
+    cutters = [_cutter((ox, oy, top / 2), (2 * ix, 2 * iy, top), skin)]
+    for doors_, s in ((doors, -1), (back, 1)):
+        for dx, dw, dt in doors_:
+            y_in, y_out = oy + s * (hd - wt - .06), oy + s * (hd + .06)
+            cutters.append(_cutter((dx, (y_in + y_out) / 2, dt / 2), (2 * dw, abs(y_out - y_in), dt), skin))
+    # one boolean over the joined cutters: the void and the door channels overlap,
+    # so the solver must resolve the cutter's self-intersections (use_self)
+    bpy.ops.object.select_all(action='DESELECT')
+    for c in cutters: c.select_set(True)
+    bpy.context.view_layer.objects.active = cutters[0]
+    bpy.ops.object.join()
+    cut = bpy.context.object
+    m = o.modifiers.new('cut', 'BOOLEAN')
+    m.operation = 'DIFFERENCE'; m.object = cut; m.solver = 'EXACT'; m.material_mode = 'TRANSFER'
+    m.use_self = True; m.use_hole_tolerant = True
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    bpy.data.objects.remove(cut, do_unlink=True)
+    bpy.ops.object.select_all(action='DESELECT')
+    o.select_set(True); bpy.context.view_layer.objects.active = o
 
 # ---- S1: placeable stairs (walkable ramp in the client) ----------------
 def stairs():
@@ -134,6 +214,7 @@ def stairs():
 # ---- Building A: small gable house -------------------------------------
 def house_a():
     W, R, T = WALL('#c9b79b'), ROOF('#8a4b3c'), TRIM('#efe8da')
+    set_enter(doors=[(0, .20, .32)], eaves=.52, body=(.92, .82))
     box((0, 0, .26), (.92, .82, .52), W)                       # body
     box((0, 0, .02), (.96, .86, .04), CONC())                  # plinth
     # gable roof, ridge along X
@@ -142,7 +223,6 @@ def house_a():
     box((.28, .16, .80), (.07, .07, .30), WALL('#b98f74'))     # chimney
     box((.28, .16, .96), (.09, .09, .04), DARK())              # chimney cap
     # door + step (front = -Y)
-    box((0, -.414, .16), (.20, .016, .32), DOOR())
     box((0, -.414, .33), (.24, .020, .03), T)
     box((0, -.44, .015), (.34, .10, .03), CONC())
     # windows + shutters
@@ -159,9 +239,63 @@ def house_a():
     box((-.34, -.47, .10), (.16, .05, .20), GREEN())
     box((.34, -.47, .08), (.16, .05, .16), GREEN())
 
+# ---- A4: open house with an interior room (enterable) ------------------
+# Height fractions are load-bearing: wall top .60, door top .46, roof top .86,
+# total 1.0. The client/server shell collision in buildings.js/server.js uses
+# these same numbers. Door aperture is .30 of width, centred on the front (-Y).
+def house_a_open():
+    W, R, T = WALL('#cfc0a5'), ROOF('#7f4b3d'), TRIM('#f0e9db')
+    # Already a shell (walls .06 thick): the boolean only removes the floor slab.
+    set_enter(doors=[(0, .30, .46)], eaves=.60, wall=.06, body=(.96, .86), cut=False)
+    FR = mat('frame', '#efe6d6', 0.0, 0.8)
+    # shell walls: .06 thick, z 0..0.60
+    box((-.315, -.40, .30), (.33, .06, .60), W)                 # front left of door
+    box((.315, -.40, .30), (.33, .06, .60), W)                  # front right of door
+    box((0, -.40, .53), (.30, .06, .14), W)                     # door lintel
+    box((0, .40, .30), (.96, .06, .60), W)                      # back wall
+    box((.45, 0, .30), (.06, .80, .60), W)                      # side walls
+    box((-.45, 0, .30), (.06, .80, .60), W)
+    box((0, 0, .597), (.98, .88, .02), T)                       # eaves band
+    # gable roof, ridge along X
+    prism((0, 0, .60), (1.0, .94, .26), R)
+    box((0, 0, .86), (.98, .045, .035), R)                      # ridge cap
+    box((.30, .16, .795), (.08, .08, .37), WALL('#b98f74'))     # chimney
+    box((.30, .16, .98), (.10, .10, .04), DARK())
+    # open door leaf swung inward against the left jamb + trim
+    box((-.148, -.22, .25), (.03, .30, .44), DOOR())
+    for x in (-.15, .15):
+        box((x, -.435, .245), (.03, .03, .45), FR)              # jambs
+    box((0, -.435, .464), (.33, .03, .032), FR)                 # header
+    box((0, -.435, .008), (.42, .07, .016), CONC())             # threshold step
+    box((0, -.448, .50), (.05, .04, .05), SIGN('#ffd166'))      # door lamp
+    # front windows: pane through the wall + outer frame bars
+    for x in (-.315, .315):
+        box((x, -.40, .32), (.18, .075, .14), GLASS())
+        box((x, -.4375, .395), (.22, .02, .02), FR)
+        box((x, -.4375, .245), (.22, .02, .02), FR)
+        box((x - .10, -.4375, .32), (.02, .02, .17), FR)
+        box((x + .10, -.4375, .32), (.02, .02, .17), FR)
+    # one window per side + back
+    for sx in (-1, 1):
+        box((sx * .45, -.14, .32), (.075, .16, .14), GLASS())
+        box((sx * .4875, -.14, .395), (.02, .20, .02), FR)
+        box((sx * .4875, -.14, .245), (.02, .20, .02), FR)
+        box((sx * .4875, -.24, .32), (.02, .02, .17), FR)
+        box((sx * .4875, -.04, .32), (.02, .02, .17), FR)
+    box((0, .40, .32), (.18, .075, .14), GLASS())
+    box((0, .4375, .395), (.22, .02, .02), FR)
+    box((0, .4375, .245), (.22, .02, .02), FR)
+    box((-.10, .4375, .32), (.02, .02, .17), FR)
+    box((.10, .4375, .32), (.02, .02, .17), FR)
+    # interior deliberately empty: no furniture, keeps the room walkable
+    # front garden bits
+    box((-.36, -.45, .10), (.14, .04, .20), GREEN())
+    box((.36, -.45, .10), (.14, .04, .18), GREEN())
+
 # ---- Building B: two-storey cottage with porch -------------------------
 def house_b():
     W, R, T = WALL('#a7b0b8'), ROOF('#4f5a66'), TRIM('#f2f4f6')
+    set_enter(doors=[(0, .16, .32)], eaves=.94, body=(.90, .84))
     box((0, 0, .47), (.90, .84, .94), W)
     box((0, 0, .02), (.94, .88, .04), CONC())
     box((0, 0, .95), (.94, .88, .06), R)                       # low hip roof
@@ -169,7 +303,6 @@ def house_b():
     for x in (-.20, .20):                                      # porch posts
         box((x, -.56, .18), (.05, .05, .36), T)
     box((0, -.56, .37), (.58, .16, .04), T)                    # porch canopy
-    box((0, -.40, .16), (.16, .016, .32), DOOR())
     box((.0, -.47, .015), (.36, .18, .03), CONC())
     # floor windows
     windows_grid(-.42, 2, 2, .12, .82, -.32, .32, 'y', out=-.002, mat=GLASS())
@@ -191,6 +324,8 @@ def house_b():
 # ---- Building C: apartment block --------------------------------------
 def apartment():
     W, R, T = WALL('#b9ab97'), ROOF('#6c6156'), TRIM('#efe9df')
+    # no door modelled before: the shell cut opens a standard entrance
+    set_enter(doors=[(0, .26, .40)], eaves=.96, body=(.92, .88), levels=8)
     FLOORS = 8
     box((0, 0, .48), (.92, .88, .96), W)
     box((0, 0, .015), (.98, .94, .03), CONC())
@@ -207,7 +342,6 @@ def apartment():
         for y in (-.30, -.10, .10, .30):
             box((.467, y, z), (.012, .12, .055), GLASS())
             box((-.467, y, z), (.012, .12, .055), GLASS())
-    box((-.15, .44, .08), (.34, .02, .12), DOOR())             # back service door
     box((0, 0, .975), (1.0, .96, .05), R)                      # parapet
     box((0, 0, .95), (.90, .86, .02), R)
     box((.20, .16, 1.02), (.20, .16, .10), METAL())            # rooftop unit
@@ -218,6 +352,7 @@ def apartment():
 # ---- Building D: office tower -----------------------------------------
 def office():
     G, T, M = WALL('#8e9aa6'), TRIM('#dfe5ea'), METAL()
+    set_enter(doors=[(0, .28, .40)], eaves=.80, body=(.94, .90), levels=5)
     box((0, 0, .40), (.94, .90, .80), G)
     box((0, 0, .015), (1.0, .96, .03), CONC())
     box((0, 0, .22), (.95, .91, .42), mat('curtain_dark', '#2e3d4c', 0.3, 0.35))  # dark glass base
@@ -246,6 +381,7 @@ def office():
 # ---- Building E: corner store -----------------------------------------
 def store():
     W, T, M = WALL('#d8cdb4'), TRIM('#f4efe2'), METAL()
+    set_enter(doors=[(.31, .16, .35)], back=[(0, .16, .34)], eaves=.72, body=(.94, .90))
     box((0, 0, .36), (.94, .90, .72), W)
     box((0, 0, .015), (1.0, .96, .03), CONC())
     box((0, 0, .75), (1.0, .96, .08), mat('roof_flat', '#5b5f63', 0.0, 0.9))
@@ -258,13 +394,10 @@ def store():
     box((0, -.44, .44), (.82, .10, .02), mat('awning', '#d9534f', 0.0, 0.75))
     box((0, -.455, .58), (.66, .03, .12), SIGN('#eef3f7'))     # sign board
     box((0, -.47, .58), (.52, .02, .06), SIGN('#2e6fb7'))
-    box((.34, -.462, .18), (.18, .02, .34), DOOR())            # glazed door frame, flush with mullions
-    box((.34, -.454, .18), (.12, .012, .28), GLASS())          # recessed door pane
     # side windows + back door
     for y in (-.26, .02, .30):
         box((.474, y, .26), (.012, .16, .22), GLASS())
         box((-.474, y, .26), (.012, .16, .22), GLASS())
-    box((0, .455, .18), (.16, .02, .32), DOOR())
     # roof gear
     box((-.20, .12, .87), (.24, .20, .12), M)
     box((-.20, .12, .93), (.28, .24, .015), M)
@@ -272,9 +405,6 @@ def store():
     box((.22, -.10, .96), (.12, .02, .015), M)
     box((0, -.46, .48), (.06, .02, .02), SIGN('#ff4d4d'))       # door lamp
 
-for name, fn in [('house_a', house_a), ('house_b', house_b), ('apartment', apartment), ('office', office), ('store', store)]:
-    clear(); fn(); fit_unit(name)
-print('DONE')
 
 # ---- Shared helper for variants ---------------------------------------
 def pyramid(loc, size, material):
@@ -294,6 +424,7 @@ def ridge_y(loc, size, material):
 # ---- A2: brick gable house with flat side extension -------------------
 def house_a_brick():
     W, R, T = WALL('#a8563f'), ROOF('#4b4f52'), TRIM('#efe6d8')
+    set_enter(doors=[(-.08, .22, .34)], eaves=.60, body=(.78, .74))
     box((-.08, 0, .30), (.76, .80, .60), W)
     box((.36, .02, .22), (.30, .62, .44), W)
     box((-.08, 0, .02), (.80, .84, .04), CONC())
@@ -308,7 +439,6 @@ def house_a_brick():
         box((-.462, 0, z), (.016, .78, .012), T)
     box((.16, .26, .78), (.09, .09, .34), W)
     box((.16, .26, .955), (.11, .11, .05), DARK())
-    box((-.08, -.402, .17), (.22, .018, .34), DOOR())
     box((-.08, -.408, .35), (.26, .022, .04), T)
     box((-.08, -.44, .015), (.36, .10, .03), CONC())
     for x in (-.30, .14):
@@ -330,6 +460,7 @@ def house_a_brick():
 # ---- A3: timber-frame cottage with dormer ------------------------------
 def house_a_timber():
     W, T, R = WALL('#e8dfcd'), WALL('#3a2c24'), ROOF('#7a4b3d')
+    set_enter(doors=[(0, .18, .34)], eaves=.62, body=(.78, .74))
     box((0, 0, .31), (.78, .74, .62), W)
     box((0, 0, .02), (.84, .80, .04), CONC())
     prism((0, 0, .62), (.86, .86, .34), R)
@@ -346,7 +477,6 @@ def house_a_timber():
         box((x, -.370, .40), (.16, .014, .16), T)
         box((x, -.377, .40), (.13, .012, .13), GLASS())
     box((0, -.371, .19), (.18, .016, .30), T)
-    box((0, -.378, .19), (.14, .012, .26), DOOR())
     box((0, -.405, .015), (.32, .09, .03), CONC())
     for y in (-.18, .18):
         box((.394, y, .40), (.018, .13, .15), GLASS())
@@ -361,6 +491,7 @@ def house_a_timber():
 # ---- B2: attic cottage with mansard roof -------------------------------
 def house_b_attic():
     W, R, T = WALL('#8f9c86'), ROOF('#3f4a44'), TRIM('#f1efe6')
+    set_enter(doors=[(.27, .15, .32)], back=[(.05, .20, .30)], eaves=.86, body=(.86, .82))
     box((0, 0, .43), (.86, .82, .86), W)
     box((0, 0, .02), (.92, .88, .04), CONC())
     box((0, 0, .88), (.94, .90, .10), R)
@@ -376,16 +507,15 @@ def house_b_attic():
         for y in (-.16, .16):
             box((.432, y, z), (.014, .13, .14), GLASS())
             box((-.432, y, z), (.014, .13, .14), GLASS())
-    box((.30, -.414, .16), (.18, .02, .32), DOOR())
     box((.30, -.44, .015), (.28, .08, .03), CONC())
     box((.30, -.425, .35), (.24, .045, .03), T)
     box((-.32, -.43, .13), (.16, .05, .26), GREEN())
     box((0, -.43, .13), (.14, .05, .22), GREEN())
-    box((.05, .414, .12), (.20, .02, .24), DOOR())
 
 # ---- B3: porch cottage ------------------------------------------------
 def house_b_porch():
     W, R, T = WALL('#c4b6a0'), ROOF('#4a4a4a'), TRIM('#fbf8f0')
+    set_enter(doors=[(0, .20, .38)], eaves=.88, body=(.78, .70), off=(0, .02))
     box((0, .02, .45), (.78, .70, .86), W)
     box((0, 0, .02), (.90, .84, .04), CONC())
     box((0, .02, .89), (.86, .78, .09), R)
@@ -401,7 +531,6 @@ def house_b_porch():
         box((x, -.615, .30), (.03, .02, .14), TRIM())
     for x in (-.44, .44):
         box((x, -.50, .20), (.02, .20, .03), TRIM())
-    box((0, -.335, .20), (.20, .018, .36), DOOR())
     box((0, -.34, .38), (.24, .022, .03), TRIM())
     for x in (-.30, .30):
         box((x, -.335, .34), (.16, .018, .16), GLASS())
@@ -417,9 +546,10 @@ def house_b_porch():
 # ---- C2: concrete slab apartment block --------------------------------
 def apartment_slab():
     W, R, T = WALL('#b3b0a8'), ROOF('#6e6b66'), TRIM('#dcd8d0')
+    set_enter(doors=[(0, .24, .24)], eaves=.96, body=(.90, .80), levels=6)
     box((0, 0, .48), (.90, .80, .96), W)
     box((0, 0, .015), (.96, .86, .03), CONC())
-    for f in range(6):                                            # balcony bays
+    for f in range(1, 6):                                         # balcony bays (ground floor is the entrance)
         z = .13 + f * .14
         for bx in (-.23, .23):
             box((bx, -.448, z), (.36, .11, .03), T)
@@ -433,7 +563,6 @@ def apartment_slab():
             box((.456, y, z), (.014, .12, .09), GLASS())
             box((-.456, y, z), (.014, .12, .09), GLASS())
     box((0, -.402, .07), (.95, .02, .02), mat('slab_dark', '#6f7276', 0.0, 0.85))
-    box((0, -.406, .19), (.24, .018, .30), DOOR())
     box((0, -.44, .015), (.40, .12, .03), CONC())
     box((0, -.455, .36), (.52, .06, .03), TRIM())
     box((0, 0, .965), (1.0, .90, .04), R)
@@ -447,10 +576,11 @@ def apartment_slab():
 # ---- C3: stucco apartments with projecting balconies -------------------
 def apartment_balcony():
     W, R, T = WALL('#e0cdb2'), ROOF('#7c5a4a'), TRIM('#c9b393')
+    set_enter(doors=[(0, .18, .27)], eaves=.92, body=(.84, .78), levels=5)
     RAL = METAL()
     box((0, 0, .46), (.84, .78, .92), W)
     box((0, 0, .015), (.90, .84, .03), CONC())
-    for f in range(5):
+    for f in range(1, 5):                                         # balconies; ground floor is the entrance
         z = .14 + f * .155
         box((0, -.435, z), (.62, .13, .035), T)                   # slab
         for x in (-.30, .30):
@@ -467,7 +597,6 @@ def apartment_balcony():
         box((-.426, -.10, z), (.014, .14, .10), GLASS())
         box((-.426, .12, z), (.014, .10, .10), GLASS())
     box((0, -.40, .03), (.40, .14, .06), TRIM())
-    box((0, -.395, .18), (.18, .02, .30), DOOR())
     box((0, -.395, .35), (.40, .05, .03), SIGN('#e8b23a'))
     box((0, -.395, .525), (.56, .03, .02), T)
     box((0, 0, .925), (.92, .86, .03), R)
@@ -483,6 +612,7 @@ def apartment_balcony():
 # ---- D2: all-glass tower with setbacks --------------------------------
 def office_glass():
     G, T, M = WALL('#7fa6bb'), TRIM('#e6edf1'), METAL()
+    set_enter(doors=[(0, .24, .42)], eaves=1.0, body=(.88, .84), levels=7)
     S = mat('spandrel', '#2f4a5c', 0.25, 0.4)
     box((0, 0, .50), (.88, .84, 1.00), G)
     for f in range(7):                                            # spandrel bands
@@ -517,6 +647,7 @@ def office_glass():
 # ---- D3: brick mid-rise ----------------------------------------------
 def office_brick():
     W, T = WALL('#9c6b52'), TRIM('#ded6c6')
+    set_enter(doors=[(0, .24, .32)], eaves=.89, body=(.92, .86), levels=5)
     box((0, 0, .07), (.96, .90, .12), CONC())
     box((0, 0, .48), (.92, .86, .82), W)
     box((0, 0, .90), (.96, .90, .06), T)
@@ -532,7 +663,6 @@ def office_brick():
             box((0, -.438, z - .085), (.94, .03, .012), T)
             box((.472, 0, z - .085), (.03, .88, .012), T)
             box((-.472, 0, z - .085), (.03, .88, .012), T)
-    box((0, -.436, .16), (.24, .02, .32), DOOR())
     box((0, -.46, .30), (.34, .06, .04), T)
     for x in (-.16, 0, .16):
         box((x, -.456, .06), (.10, .02, .14), GLASS())
@@ -547,6 +677,7 @@ def office_brick():
 # ---- E2: cafe --------------------------------------------------------
 def store_cafe():
     W, T = WALL('#e6dcc8'), TRIM('#f7f2e6')
+    set_enter(doors=[(.30, .15, .35)], back=[(0, .16, .35)], eaves=.70, body=(.92, .88))
     A1, A2 = mat('awning_cream', '#f0e7d2', 0.0, 0.8), mat('awning_green', '#3f6e52', 0.0, 0.8)
     box((0, 0, .35), (.92, .88, .70), W)
     box((0, 0, .015), (1.0, .94, .03), CONC())
@@ -563,11 +694,9 @@ def store_cafe():
     box((0, -.555, .40), (.86, .02, .05), A2)
     box((0, -.448, .56), (.60, .03, .10), SIGN('#fdf7e8'))
     box((0, -.465, .56), (.46, .02, .05), SIGN('#2e6fb7'))
-    box((.33, -.448, .18), (.18, .02, .34), DOOR())
     box((.33, -.44, .18), (.12, .014, .28), GLASS())
     for y in (-.24, .02, .28):
         box((.464, y, .30), (.014, .16, .20), GLASS())
-    box((0, .446, .20), (.16, .02, .30), DOOR())
     for x in (-.26, .12):                                         # tables
         cyl((x, -.70, .10), .025, .20, METAL(), verts=8)
         cyl((x, -.70, .21), .12, .02, TRIM(), verts=10)
@@ -582,30 +711,26 @@ def store_cafe():
 # ---- E3: auto shop ---------------------------------------------------
 def store_auto():
     W, T, M = WALL('#c9c2b4'), TRIM('#5a5f63'), METAL()
+    # two roll-up bays plus the office door; the bays are wide walk-in openings
+    set_enter(doors=[(-.145, .16, .40), (.10, .32, .40), (.38, .14, .36)],
+              back=[(0, .18, .33)], eaves=.72, body=(.94, .88))
     RED = SIGN('#d13b2f')
     SH = mat('shutter', '#7f858a', 0.2, 0.6)
     box((0, 0, .36), (.94, .88, .72), W)
     box((0, 0, .015), (1.0, .94, .03), CONC())
     box((0, 0, .74), (1.0, .94, .06), TRIM())
     box((0, 0, .80), (.98, .90, .06), TRIM())
-    for x in (-.30, .10):                                        # roll-up doors
-        box((x, -.442, .21), (.32, .02, .42), SH)
-        for k in range(4):
-            box((x, -.45, .07 + k * .10), (.32, .02, .012), M)
-        box((x, -.455, .42), (.36, .04, .03), RED)
-    box((.38, -.442, .18), (.14, .02, .36), DOOR())
     box((0, -.46, .50), (.92, .06, .05), SIGN('#e8b23a'))
     box((0, -.44, .60), (.66, .03, .12), SIGN('#f2f2f2'))
     box((0, -.455, .60), (.46, .02, .06), SIGN('#d13b2f'))
     for y in (-.26, .02, .30):
         box((.471, y, .56), (.014, .16, .10), GLASS())
         box((-.471, y, .56), (.014, .16, .10), GLASS())
-    box((0, .44, .18), (.18, .02, .30), DOOR())
-    for x in (-.28, .06):                                        # pumps
-        box((x, -.60, .13), (.11, .11, .22), mat('pump', '#d8d8d4', 0.1, 0.6))
-        box((x, -.662, .16), (.05, .02, .09), RED)
-        box((x, -.60, .27), (.13, .13, .02), TRIM())
-        box((x, -.60, .30), (.05, .05, .04), SIGN('#e8b23a'))
+    for x in (-.28, -.06):                                       # pumps on the forecourt, clear of the bays
+        box((x, -.72, .13), (.11, .11, .22), mat('pump', '#d8d8d4', 0.1, 0.6))
+        box((x, -.782, .16), (.05, .02, .09), RED)
+        box((x, -.72, .27), (.13, .13, .02), TRIM())
+        box((x, -.72, .30), (.05, .05, .04), SIGN('#e8b23a'))
     box((.66, -.48, .30), (.10, .10, .60), M)                    # pylon
     box((.66, -.48, .66), (.30, .14, .18), SIGN('#f2f2f2'))
     box((.66, -.55, .66), (.22, .02, .10), RED)
@@ -616,6 +741,11 @@ for name, fn in [('house_a', house_a), ('house_b', house_b), ('apartment', apart
                  ('house_b_attic', house_b_attic), ('house_b_porch', house_b_porch),
                  ('apartment_slab', apartment_slab), ('apartment_balcony', apartment_balcony),
                  ('office_glass', office_glass), ('office_brick', office_brick),
-                 ('store_cafe', store_cafe), ('store_auto', store_auto), ('stairs', stairs)]:
+                 ('store_cafe', store_cafe), ('store_auto', store_auto), ('stairs', stairs),
+                 ('house_a_open', house_a_open)]:
     clear(); fn(); fit_unit(name)
+JSON = os.path.join(os.path.dirname(os.path.dirname(OUT)), 'buildings.enter.json')
+with open(JSON, 'w') as f:
+    json.dump(ENTER, f, indent=2, sort_keys=True)
+print(f'{len(ENTER)} enter specs -> {JSON}')
 print('DONE')

@@ -59,8 +59,88 @@ const BUILDING_MODELS = new Set([
   'house_a', 'house_b', 'apartment', 'office', 'store',
   'house_a_brick', 'house_a_timber', 'house_b_attic', 'house_b_porch',
   'apartment_slab', 'apartment_balcony', 'office_glass', 'office_brick',
-  'store_cafe', 'store_auto', 'stairs'
+  'store_cafe', 'store_auto', 'stairs', 'house_a_open'
 ]);
+/* Enterable models: shell collision instead of the full box. Geometry comes from
+   public/buildings.enter.json (tools/make_buildings.py) - the same file the
+   client reads. Front of the model is local +Z; boxes are built in world units.
+   Keep this in sync with enterGeom() in public/client.js. */
+const ENTERABLE = require('./public/buildings.enter.json');
+const WALK_IN = 1.7;   // an opening must be this tall to walk through
+const MIN_STOREY = 2.3;   // shortest interior storey (keep in sync with client.js)
+const STEP_UP = 0.55;     // max step/ramp rise a walker climbs (keep in sync with client.js)
+const PLAYER_EYE = 1.6;   // camera height above a player's feet
+const GRID_CELL = 8;      // obstacle index cell size, meters
+const enterCache = new WeakMap();
+function enterParts(b) {
+  let c = enterCache.get(b);
+  if (c !== undefined) return c;
+  const e = ENTERABLE[b.model];
+  if (!e) { enterCache.set(b, null); return null; }
+  const hw = e.halfW * b.w, hd = e.halfD * b.d;
+  const ox = (e.ox || 0) * b.w, oy = (e.oy || 0) * b.d;   // walled envelope centre
+  const tx = e.wall * b.w, tz = e.wall * b.d;
+  const top = e.top * b.h, roof = (e.roof ?? 1) * b.h;
+  // openings carry model-local x; shift them into envelope-local for face()
+  const open = list => (list || []).map(([x, w, t]) => [x * b.w - ox, w * b.w, t * b.h]);
+  const doors = open(e.doors), back = open(e.back);
+  const tallest = Math.max(0, ...doors.map(d => d[2]), ...back.map(d => d[2]));
+  if (tallest < WALK_IN) { enterCache.set(b, null); return null; } // too low to walk in: plain box
+  const face = (z0, z1, ops) => {
+    const out = [];
+    let cur = -hw;
+    for (const [cx, dw, dt] of ops.slice().sort((p, q) => p[0] - q[0])) {
+      const a = Math.max(-hw, cx - dw), b2 = Math.min(hw, cx + dw);
+      if (a > cur) out.push([cur, a, z0, z1, 0, top]);
+      if (b2 > a && dt < top) out.push([a, b2, z0, z1, dt, top]);
+      cur = Math.max(cur, b2);
+    }
+    if (cur < hw) out.push([cur, hw, z0, z1, 0, top]);
+    return out;
+  };
+  const parts = [
+    ...face(-hd, -hd + tz, back),
+    [-hw, -hw + tx, -hd, hd, 0, top],
+    [hw - tx, hw, -hd, hd, 0, top],
+    ...face(hd - tz, hd, doors),
+    [-hw, hw, -hd, hd, top, roof]
+  ].map(([x0, x1, z0, z1, y0, y1]) => [x0 + ox, x1 + ox, z0 + oy, z1 + oy, y0, y1]);
+  // interior floors + stair ramps: no collision needed (the client walks them),
+  // but they must stop bullets and line of sight between storeys
+  const iw = Math.max(.15, hw - tx), id = Math.max(.15, hd - tz);
+  const lv = Math.max(1, Math.min(e.levels || 1, Math.max(1, Math.floor(top / MIN_STOREY))));
+  const sh = top / lv, sw = iw * .5, floors = [], slabs = [], ramps = [];
+  for (let j = 0; j < lv - 1; j++) {
+    const left = j % 2 === 0;
+    const x0 = left ? ox - iw : ox + iw - sw, x1 = left ? ox - iw + sw : ox + iw;
+    floors.push([x0, j * sh - .12, oy - id], [x1, (j + 1) * sh, oy + id]);   // ramp, sloped box
+    ramps.push({ x0, x1, y0: j * sh, y1: (j + 1) * sh });
+  }
+  for (let k = 1; k < lv; k++) {
+    const left = (k - 1) % 2 === 0;                                 // slab sits beside the arriving ramp
+    const x0 = left ? ox - iw + sw : ox - iw, x1 = left ? ox + iw : ox + iw - sw;
+    floors.push([x0, k * sh - .12, oy - id], [x1, k * sh, oy + id]);
+    slabs.push([x0, x1, oy - id, oy + id, k * sh]);
+  }
+  const doorList = [
+    ...doors.map(d => [d[0] + ox, oy + hd]),
+    ...back.map(d => [d[0] + ox, oy - hd])
+  ];
+  c = {
+    parts, floors,
+    surf: { slabs, ramps, id, ox, oy, doors: doorList, hd },
+    walk: parts.filter(p => p[4] < WALK_IN).map(p => p.slice(0, 4))
+  };
+  enterCache.set(b, c);
+  return c;
+}
+function shellOf(b) { return b.model ? enterParts(b) : null; }
+function blockBaseY(b) { return Number.isFinite(b.y) ? b.y : heightAt(map.terrain, b.x, b.z); }
+function toLocal(b, x, z) {
+  const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const wx = x - b.x, wz = z - b.z;
+  return [wx * ca + wz * sa, -wx * sa + wz * ca];
+}
 
 function num(v, d = 0) { return Number.isFinite(+v) ? +v : d; }
 const waveModText = m => {
@@ -311,20 +391,34 @@ function pushOut(o, r) {
     const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
     const wx = o.x - b.x, wz = o.z - b.z;
     let lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
-    const hx = b.w / 2, hz = b.d / 2;
-    const cx = Math.max(-hx, Math.min(lx, hx));
-    const cz = Math.max(-hz, Math.min(lz, hz));
-    let dx = lx - cx, dz = lz - cz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 >= r * r) continue;
-    if (d2 > 1e-8) {
-      const d = Math.sqrt(d2);
-      lx = cx + dx / d * r; lz = cz + dz / d * r;
-    } else {
-      const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
-      if (px < pz) lx = (lx >= 0 ? 1 : -1) * (hx + r);
-      else lz = (lz >= 0 ? 1 : -1) * (hz + r);
+    if (b.model === 'stairs') {
+      // a walker climbs the ramp while its surface stays within one step
+      const cz = Math.max(-b.d / 2, Math.min(lz, b.d / 2));
+      if (b.w / 2 >= Math.abs(lx) && blockBaseY(b) + b.h * (0.5 - cz / b.d) <= o.y + STEP_UP) continue;
     }
+    const shell = shellOf(b);
+    const rects = shell ? shell.walk : [[-b.w / 2, b.w / 2, -b.d / 2, b.d / 2]];
+    let moved = false;
+    for (const [x0, x1, z0, z1] of rects) {
+      const cx = Math.max(x0, Math.min(lx, x1));
+      const cz = Math.max(z0, Math.min(lz, z1));
+      const dx = lx - cx, dz = lz - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r) continue;
+      if (d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        lx = cx + dx / d * r; lz = cz + dz / d * r;
+      } else {
+        const pxl = lx - x0, pxr = x1 - lx, pzl = lz - z0, pzr = z1 - lz;
+        const m = Math.min(pxl, pxr, pzl, pzr);
+        if (m === pxl) lx = x0 - r;
+        else if (m === pxr) lx = x1 + r;
+        else if (m === pzl) lz = z0 - r;
+        else lz = z1 + r;
+      }
+      moved = true;
+    }
+    if (!moved) continue;
     o.x = b.x + lx * ca - lz * sa;
     o.z = b.z + lx * sa + lz * ca;
   }
@@ -402,6 +496,20 @@ function blockRay(b, o, d) {
   const wx = o[0] - b.x, wz = o[2] - b.z;
   const lo = [wx * ca + wz * sa, o[1], -wx * sa + wz * ca];
   const ld = [d[0] * ca + d[2] * sa, d[1], -d[0] * sa + d[2] * ca];
+  const shell = shellOf(b);
+  if (shell) {
+    // shell: each wall/roof part is its own box, so shots pass through the door
+    let best = -1;
+    for (const [x0, x1, z0, z1, y0, y1] of shell.parts) {
+      const t = rayBox(lo, ld, [x0, y0, z0], [x1, y1, z1]);
+      if (t >= 0 && (best < 0 || t < best)) best = t;
+    }
+    for (let i = 0; i < shell.floors.length; i += 2) {
+      const t = rayBox(lo, ld, shell.floors[i], shell.floors[i + 1]);
+      if (t >= 0 && (best < 0 || t < best)) best = t;
+    }
+    return best;
+  }
   return rayBox(lo, ld, [-b.w / 2, 0, -b.d / 2], [b.w / 2, b.h, b.d / 2]);
 }
 

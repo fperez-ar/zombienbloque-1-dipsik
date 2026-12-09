@@ -163,6 +163,34 @@ function terrainHeight(x, z) {
     (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
 }
 
+// Lowest terrain height under a rotated block footprint (5x5 samples). Blocks sit
+// on the low point so no downhill edge floats above the ground.
+function footprintMin(x, z, w, d, rotDeg) {
+  if (!terrain) return 0;
+  const a = (rotDeg || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  let mn = Infinity;
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+    const lx = (i / 4 - .5) * w, lz = (j / 4 - .5) * d;
+    const h = terrainHeight(x + lx * ca - lz * sa, z + lx * sa + lz * ca);
+    if (h < mn) mn = h;
+  }
+  return Number.isFinite(mn) ? mn : 0;
+}
+
+// Base y of a placed block: terrain low point under the footprint, but never
+// raised above an authored `y` (blocks deliberately sunk stay sunk).
+const baseCache = new WeakMap();
+function blockBase(b) {
+  const y = b.y || 0;
+  if (!terrain) return y;
+  const c = baseCache.get(b);
+  if (c && c.t === terrain && c.y === y && c.x === b.x && c.z === b.z &&
+      c.w === b.w && c.d === b.d && c.r === (b.rot || 0)) return c.v;
+  const v = Math.min(y, footprintMin(b.x, b.z, b.w, b.d, b.rot));
+  baseCache.set(b, { t: terrain, y, x: b.x, z: b.z, w: b.w, d: b.d, r: b.rot || 0, v });
+  return v;
+}
+
 function terrainGround(arena, tex) {
   const seg = 64, pos = [], uv = [], idx = [];
   for (let j = 0; j <= seg; j++) {
@@ -210,7 +238,7 @@ function buildWorld(obstacles) {
   for (const b of obstacles) {
     if (b.bid) continue;
     const flat = b.kind === 'road' || b.kind === 'water';
-    const base = b.y || 0;
+    const base = blockBase(b);
     const rot = -(b.rot || 0) * Math.PI / 180;
     const model = b.kind === 'building' && b.model && buildingAssets[b.model];
     if (model) {
@@ -219,6 +247,9 @@ function buildWorld(obstacles) {
       m.position.set(b.x, base, b.z);
       m.rotation.y = rot;
       worldGroup.add(m);
+      const e = ENTER.get(b.model);
+      const inner = e && interiorMesh(b, e);
+      if (inner) { inner.position.set(b.x, base, b.z); inner.rotation.y = rot; worldGroup.add(inner); }
       continue;
     }
     const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), lambert(blockColor(b)));
@@ -468,7 +499,7 @@ function syncBarricades(list) {
     if (!e) {
       e = makeBarricade(key);
       e.block = { x, z, rot, w: +items?.weapons?.[key]?.w || 3.4, d: +items?.weapons?.[key]?.d || .55, h: +items?.weapons?.[key]?.h || 2.2, kind: 'barricade', solid: true, bid: id, y: terrainHeight(x, z) };
-      e.mesh.position.set(x, e.block.y, z);
+      e.mesh.position.set(x, blockBase(e.block), z);
       e.mesh.rotation.y = -(rot || 0) * Math.PI / 180;
       worldGroup.add(e.mesh);
       if (!obstacles.some(o => o.bid === id)) obstacles.push(e.block);
@@ -870,16 +901,128 @@ function stairTop(b, x, z) {
   const lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
   if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) return -Infinity;
   // model rises toward local -Z (low edge at +Z)
-  return (b.y || 0) + b.h * (0.5 - lz / b.d);
+  return blockBase(b) + b.h * (0.5 - lz / b.d);
 }
 function walkHeight(x, z, y) {
   let g = terrainHeight(x, z);
   for (const b of obstacles) {
-    if (b.model !== 'stairs') continue;
-    const h = stairTop(b, x, z);
-    if (h <= y + STEP_UP && h > g) g = h;
+    if (b.model === 'stairs') {
+      const h = stairTop(b, x, z);
+      if (h <= y + STEP_UP && h > g) g = h;
+      continue;
+    }
+    const e = b.model && ENTER.get(b.model);
+    if (!e) continue;
+    const g2 = enterGeom(b, e);
+    if (!g2.slabs.length && !g2.ramps.length) continue;
+    const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    const wx = x - b.x, wz = z - b.z;
+    const lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
+    const h = interiorTop(b, g2, lx, lz, y);
+    if (h > g) g = h;
   }
   return g;
+}
+// Enterable models. Specs come from /buildings.enter.json (tools/make_buildings.py):
+// fractions of the block, front = local +Z, plus the interior storey count.
+const ENTER = new Map();
+fetch('/buildings.enter.json')
+  .then(r => r.json())
+  .then(j => { for (const id in j) ENTER.set(id, j[id]); if (obstacles.length) buildWorld(obstacles); })
+  .catch(() => {});
+const MIN_STOREY = 2.3;      // shortest interior storey that still fits the player
+const WALK_IN = 1.7;         // an opening must be this tall (world units) to walk through
+const egCache = new WeakMap();
+// Per block: wall boxes [x0,x1,z0,z1,y0,y1] split around the doors, plus the
+// generated interior - floor slabs [x0,x1,z0,z1,y] and stair ramps, local units.
+function enterGeom(b, e) {
+  const key = b.model + ':' + b.w + ',' + b.h + ',' + b.d;
+  const c = egCache.get(b);
+  if (c && c.key === key) return c;
+  const hw = e.halfW * b.w, hd = e.halfD * b.d;
+  const ox = (e.ox || 0) * b.w, oy = (e.oy || 0) * b.d;   // walled envelope centre
+  const tx = e.wall * b.w, tz = e.wall * b.d;
+  const top = e.top * b.h, roof = (e.roof ?? 1) * b.h;
+  // openings carry model-local x; shift them into envelope-local for face()
+  const open = list => (list || []).map(([x, w, t]) => [x * b.w - ox, w * b.w, t * b.h]);
+  const doors = open(e.doors), back = open(e.back);
+  const tallest = Math.max(0, ...doors.map(d => d[2]), ...back.map(d => d[2]));
+  // one wall face: split around its openings, lintel over each one
+  const face = (z0, z1, ops) => {
+    const out = [];
+    let cur = -hw;
+    for (const [cx, dw, dt] of ops.slice().sort((p, q) => p[0] - q[0])) {
+      const a = Math.max(-hw, cx - dw), b2 = Math.min(hw, cx + dw);
+      if (a > cur) out.push([cur, a, z0, z1, 0, top]);
+      if (b2 > a && dt < top) out.push([a, b2, z0, z1, dt, top]);
+      cur = Math.max(cur, b2);
+    }
+    if (cur < hw) out.push([cur, hw, z0, z1, 0, top]);
+    return out;
+  };
+  const parts = [
+    ...face(-hd, -hd + tz, back),
+    [-hw, -hw + tx, -hd, hd, 0, top],
+    [hw - tx, hw, -hd, hd, 0, top],
+    ...face(hd - tz, hd, doors),
+    [-hw, hw, -hd, hd, top, roof]                    // roof slab
+  ].map(([x0, x1, z0, z1, y0, y1]) => [x0 + ox, x1 + ox, z0 + oy, z1 + oy, y0, y1]);
+  // interior: floor slabs + a switchback stair (one straight ramp per storey,
+  // alternating side walls); each slab is open over the ramp that arrives there
+  const iw = Math.max(.15, hw - tx), id = Math.max(.15, hd - tz);
+  const fit = Math.max(1, Math.floor(top / MIN_STOREY));
+  const lv = Math.max(1, Math.min(e.levels || 1, fit));
+  const sh = top / lv, sw = iw * .5;
+  const ramps = [], slabs = [];
+  for (let j = 0; j < lv - 1; j++) {
+    const left = j % 2 === 0;
+    ramps.push({ left, x0: left ? ox - iw : ox + iw - sw, x1: left ? ox - iw + sw : ox + iw, y0: j * sh, y1: (j + 1) * sh });
+  }
+  for (let k = 1; k < lv; k++) {
+    const r = ramps[k - 1];
+    if (r.left) slabs.push([ox - iw + sw, ox + iw, oy - id, oy + id, k * sh]);
+    else slabs.push([ox - iw, ox + iw - sw, oy - id, oy + id, k * sh]);
+  }
+  const g = { key, parts, slabs, ramps, id, ox, oy, sw, walkIn: tallest >= WALK_IN, top, roof };
+  egCache.set(b, g);
+  return g;
+}
+// Highest walkable interior surface at local (lx, lz) the player can step onto.
+function interiorTop(b, g, lx, lz, y) {
+  const base = blockBase(b);
+  let best = -Infinity;
+  for (const [x0, x1, z0, z1, hy] of g.slabs) {
+    if (lx < x0 || lx > x1 || lz < z0 || lz > z1) continue;
+    const h = base + hy;
+    if (h <= y + STEP_UP && h > best) best = h;
+  }
+  for (const r of g.ramps) {
+    if (lx < r.x0 || lx > r.x1 || Math.abs(lz - g.oy) > g.id) continue;
+    const t = Math.max(0, Math.min(1, (lz - g.oy + g.id) / (2 * g.id)));
+    const h = base + r.y0 + (r.y1 - r.y0) * t;
+    if (h <= y + STEP_UP && h > best) best = h;
+  }
+  return best;
+}
+// Interior shells/stairs as plain boxes, added next to the model in buildWorld.
+function interiorMesh(b, e) {
+  const g = enterGeom(b, e);
+  if (!g.slabs.length && !g.ramps.length) return null;
+  const grp = new THREE.Group();
+  const slabMat = lambert('#c6bfae'), rampMat = lambert('#9a9385');
+  for (const [x0, x1, z0, z1, y] of g.slabs) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, .12, z1 - z0), slabMat);
+    m.position.set((x0 + x1) / 2, y - .06, (z0 + z1) / 2);
+    grp.add(m);
+  }
+  for (const r of g.ramps) {
+    const rise = r.y1 - r.y0, run = 2 * g.id;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(r.x1 - r.x0, .12, Math.hypot(run, rise)), rampMat);
+    m.position.set((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2 - .06, g.oy);
+    m.rotation.x = -Math.atan2(rise, run);
+    grp.add(m);
+  }
+  return grp;
 }
 function collide(r) {
   for (const b of obstacles) {
@@ -887,13 +1030,33 @@ function collide(r) {
     const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
     const wx = pos.x - b.x, wz = pos.z - b.z;
     let lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
-    const hx = b.w / 2, hz = b.d / 2;
+    const hx = b.w / 2, hz = b.d / 2, base = blockBase(b);
     if (b.model === 'stairs') {
       // climbable ramp: only block when the surface is too high to step onto
       const cz = Math.max(-hz, Math.min(lz, hz));
-      if ((b.y || 0) + b.h * (0.5 - cz / b.d) <= pos.y + STEP_UP) continue;
+      if (base + b.h * (0.5 - cz / b.d) <= pos.y + STEP_UP) continue;
     }
-    const base = b.y || 0;
+    const e = b.model && ENTER.get(b.model);
+    const shell = e && enterGeom(b, e);
+    if (shell && shell.walkIn) {
+      // hollow shell: push out of each wall/lintel/roof part, walk through the doors
+      for (const [x0, x1, z0, z1, y0, y1] of shell.parts) {
+        if (pos.y >= base + y1 - 0.05) continue;
+        if (base + y0 > pos.y + WALK_IN) continue;
+        const px = Math.max(x0, Math.min(lx, x1)), pz = Math.max(z0, Math.min(lz, z1));
+        const dx = lx - px, dz2 = lz - pz, d2 = dx * dx + dz2 * dz2;
+        if (d2 >= r * r) continue;
+        if (d2 > 1e-8) { const d = Math.sqrt(d2); lx = px + dx / d * r; lz = pz + dz2 / d * r; }
+        else {
+          const ex = Math.min(lx - x0, x1 - lx), ez = Math.min(lz - z0, z1 - lz);
+          if (ex < ez) lx = (lx - x0 < x1 - lx ? x0 : x1) + (lx - x0 < x1 - lx ? -r : r);
+          else lz = (lz - z0 < z1 - lz ? z0 : z1) + (lz - z0 < z1 - lz ? -r : r);
+        }
+      }
+      pos.x = b.x + lx * ca - lz * sa;
+      pos.z = b.z + lx * sa + lz * ca;
+      continue;
+    }
     if (pos.y >= base + b.h - 0.05) continue;
     if (base > pos.y + 1.7) continue;
     const cx = Math.max(-hx, Math.min(lx, hx)), cz = Math.max(-hz, Math.min(lz, hz));

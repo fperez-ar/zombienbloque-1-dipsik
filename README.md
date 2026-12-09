@@ -259,6 +259,7 @@ Building models live in `public/models/buildings/` and are built by
 | `house_a` | Building A — gable house |
 | `house_a_brick` | Building A2 — brick house with side extension |
 | `house_a_timber` | Building A3 — timber-frame cottage |
+| `house_a_open` | Building A4 — open house (already a shell, no boolean cut) |
 | `house_b` | Building B — two-storey cottage |
 | `house_b_attic` | Building B2 — mansard cottage with dormers |
 | `house_b_porch` | Building B3 — porch cottage |
@@ -275,7 +276,11 @@ Building models live in `public/models/buildings/` and are built by
 
 Each model is normalized to a 1×1 footprint, base `z = 0`, height `z = 1`, front
 along Blender `-Y`. The game scales it by the block `w × h × d`. Select a model
-per block in the inspector; **Block (default)** keeps the plain box. Ids are
+per block in the inspector; **Block (default)** keeps the plain box. A selected
+building block also gets a **Default dimensions** button that resets `w × d × h`
+to the model's intended size from the `dims` entry in `public/buildings.js`
+(plain blocks fall back to 10 × 10 × 8). The authored heights keep every
+interior storey at or above `MIN_STOREY`, so floors stay walkable. Ids are
 whitelisted in `server.js` and listed in `public/buildings.js` (keep the three in
 sync). Models missing at load time fall back to the box.
 
@@ -283,6 +288,28 @@ sync). Models missing at load time fall back to the box.
 ramp, so players walk up from the low (`+Z` local) edge and can stand on the
 top. Rise and run scale with the block `w × h × d`; zombies still collide with
 the full block.
+
+### Enterable buildings
+
+Every model is hollowed out by `cut_enter()` in `tools/make_buildings.py` (one
+joined boolean cutter: the interior void plus a channel for each door), so
+players and zombies walk in through the modelled doorways. The same script
+writes `public/buildings.enter.json`, which is the single source of truth for
+collision: `client.js` (`enterGeom`) and `server.js` (`enterParts`) read it, so
+nothing has to be kept in sync by hand.
+
+Per model the file holds fractions of the normalized model — `halfW`, `halfD`
+(walled envelope), `wall` (wall thickness), `top` (eaves), `ox`/`oy` (envelope
+centre offset), `doors`/`back` (`[xCentre, halfWidth, top]` per opening) and
+`levels` (interior storeys). Wall, lintel and roof parts stop movement and
+bullets (`blockRay`), so you can shoot in and out of the doorways.
+
+Interiors are generated, never modelled — no furniture. `client.js` stacks
+`levels` floor slabs capped so a storey never gets shorter than the player
+(`MIN_STOREY`), i.e. tall blocks get more floors than short ones. One straight
+ramp per storey runs along alternating side walls, and every slab is open over
+the ramp that arrives there, so you can walk up and down between floors. Zombies
+stay on the ground floor: the server has no stair pathing.
 
 ## Maps
 **Maps…** lists them, creates a blank one, loads one into the editor, sets the

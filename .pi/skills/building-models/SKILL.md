@@ -65,9 +65,12 @@ On other systems use `blender` from `PATH`, or set `BLENDER=/path/to/blender`.
 
 Only two edits for a normal new model:
 
-1. `public/buildings.js` — add `{ id: '<id>', label: 'Building F — ...' }`.
-2. `server.js` — add `'<id>'` to the `BUILDING_MODELS` set near
-   `KIND_DEFAULT_H`. Without this, `sanitizeBlock` strips `model` on save.
+1. `public/buildings.js` — add `{ id: '<id>', label: 'Building F — ...', dims: [w, d, h] }`.
+   `dims` is the editor's **Default dimensions** target; keep interior storeys
+   (`levels`/`top` in `buildings.enter.json`) at or above `MIN_STOREY` (2.3 m).
+2. `server.js` — add `'<id>'` to the `BUILDING_MODELS` set (next to
+   `ENTERABLE`, which reads the enter specs). Without this, `sanitizeBlock`
+   strips `model` on save.
 
 The editor dropdown, client loading, scaling, rotation, fallback box and map JSON
 all derive from those two lists. Keep them in sync with the catalog.

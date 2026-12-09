@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILDING_MODELS } from './buildings.js';
 
 const $ = id => document.getElementById(id);
@@ -215,7 +216,7 @@ function colorNum(c) {
   return n;
 }
 const gridStep = () => S.view.k > 26 ? 1 : S.view.k > 9 ? 5 : 10;
-const topY = b => (b.y || 0) + (b.solid === false ? .15 : Math.max(b.h ?? 8, .1));
+const topY = b => blockBase(b) + (b.solid === false ? .15 : Math.max(b.h ?? 8, .1));
 
 function terrainHeightAt(x, z) {
   const t = S.map.terrain;
@@ -231,9 +232,35 @@ function terrainHeightAt(x, z) {
   return (h(j0, i0) * (1 - fu) + h(j0, i1) * fu) * (1 - fv) + (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
 }
 
+// Lowest terrain height under a block footprint; the base every model, box and
+// hit-test uses, so nothing floats above sloping ground.
+function footprintMin(x, z, w, d, rot) {
+  const t = S.map.terrain;
+  if (!t || !Array.isArray(t.heights) || t.cols < 2) return 0;
+  const a = (rot || 0) * DEG, ca = Math.cos(a), sa = Math.sin(a);
+  let mn = Infinity;
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+    const lx = (i / 4 - .5) * w, lz = (j / 4 - .5) * d;
+    const h = terrainHeightAt(x + lx * ca - lz * sa, z + lx * sa + lz * ca);
+    if (h < mn) mn = h;
+  }
+  return Number.isFinite(mn) ? mn : 0;
+}
+const baseCache = new WeakMap();
+function blockBase(b) {
+  const y = b.y || 0;
+  if (!S.map.terrain) return y;
+  const c = baseCache.get(b);
+  if (c && c.t === S.map.terrain && c.y === y && c.x === b.x && c.z === b.z &&
+      c.w === b.w && c.d === b.d && c.r === (b.rot || 0)) return c.v;
+  const v = Math.min(y, footprintMin(b.x, b.z, b.w, b.d, b.rot));
+  baseCache.set(b, { t: S.map.terrain, y, x: b.x, z: b.z, w: b.w, d: b.d, r: b.rot || 0, v });
+  return v;
+}
+
 function resampleTerrain() {
   if (!S.map.terrain) return;
-  for (const b of S.map.blocks) b.y = r2(terrainHeightAt(b.x, b.z));
+  for (const b of S.map.blocks) b.y = r2(footprintMin(b.x, b.z, b.w, b.d, b.rot));
 }
 
 function blockCorners(b) {
@@ -270,11 +297,18 @@ function blocksHash() {
   for (const b of S.map.blocks) {
     mix(b.x); mix(b.z); mix(b.w); mix(b.d); mix(b.h ?? 8); mix(b.y || 0); mix(b.rot || 0);
     mix(b.solid === false ? 1 : 0); mix(colorNum(colorOf(b)));
+    mix(strHash(b.model || '') + (b.kind === 'building' ? 1 : 0));
   }
   return h + ':' + S.map.blocks.length;
 }
+function strHash(s) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+  return h;
+}
 
 function buildStatic() {
+  blockSig = '';                                        // terrain/base may have moved every block
   if (sceneGroup) {
     world.remove(sceneGroup);
     sceneGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
@@ -348,21 +382,99 @@ function buildStatic() {
 
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3();
 const _sc = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _col = new THREE.Color();
+const _bm = new THREE.Matrix4();
+
+/* Building GLBs (same assets the game uses). Normalized by make_buildings.py:
+   footprint 1x1, base y=0, height 1; scaled by the block's (w, h, d). */
+const buildingAssets = {};
+const modelGroup = new THREE.Group();
+world.add(modelGroup);
+let modelsLoaded = false, modelMeshes = [];
+const matCache = new Map();
+function gameMat(src) {
+  const glow = src.emissive && src.emissive.getHex() !== 0;
+  const key = src.color.getHex() + (glow ? 'e' + src.emissive.getHex() : '');
+  let m = matCache.get(key);
+  if (!m) {
+    m = glow
+      ? new THREE.MeshLambertMaterial({ color: src.color, emissive: src.emissive, emissiveIntensity: 1.6 })
+      : new THREE.MeshLambertMaterial({ color: src.color });
+    matCache.set(key, m);
+  }
+  return m;
+}
+function prepModel(root) {
+  root.traverse(o => { if (o.isMesh) o.material = gameMat(o.material); });
+  root.updateMatrixWorld(true);
+  const parts = [];
+  root.traverse(o => { if (o.isMesh) parts.push({ geometry: o.geometry, matrix: o.matrixWorld.clone(), material: o.material }); });
+  return parts;
+}
+Promise.all(BUILDING_MODELS.map(({ id }) => new GLTFLoader().loadAsync(`/models/buildings/${id}.glb`)
+  .then(g => { buildingAssets[id] = prepModel(g.scene); })
+  .catch(() => {}))).then(() => { modelsLoaded = true; blockSig = ''; });
+
+function clearModels() {
+  for (const m of modelMeshes) { modelGroup.remove(m); m.dispose(); }
+  modelMeshes = [];
+}
+
+function buildModelInstances(id, blocks) {
+  const parts = buildingAssets[id];
+  if (!parts) return false;
+  for (const part of parts) {
+    const im = new THREE.InstancedMesh(part.geometry, part.material, blocks.length);
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.frustumCulled = false;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      _p.set(b.x, blockBase(b), b.z);
+      _q.setFromAxisAngle(_up, -(b.rot || 0) * DEG);
+      _sc.set(Math.max(b.w, .02), Math.max(b.h ?? 8, .02), Math.max(b.d, .02));
+      _bm.compose(_p, _q, _sc);
+      _m4.multiplyMatrices(_bm, part.matrix);
+      im.setMatrixAt(i, _m4);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    modelGroup.add(im);
+    modelMeshes.push(im);
+  }
+  return true;
+}
 
 function syncBlocks() {
-  const blocks = S.map.blocks, n = blocks.length;
-  const sig = blocksHash();
-  if (sig === blockSig && blockMesh && blockMesh.count === n) return;
+  const blocks = S.map.blocks;
+  const showModels = S.view.mode !== '2d' && modelsLoaded;
+  const sig = blocksHash() + ':' + (showModels ? 'm' : 'b');
+  if (sig === blockSig) return;
   blockSig = sig;
-  if (!blockMesh || blockMesh.instanceMatrix.count < n) {
-    if (blockMesh) { world.remove(blockMesh); blockMesh.dispose(); }
+
+  clearModels();
+  const boxBlocks = [], byModel = new Map();
+  for (const b of blocks) {
+    const id = b.kind === 'building' && b.model;
+    if (showModels && id && buildingAssets[id]) {
+      let arr = byModel.get(id);
+      if (!arr) byModel.set(id, arr = []);
+      arr.push(b);
+    } else boxBlocks.push(b);
+  }
+
+  const n = boxBlocks.length;
+  if (!blockMesh) {
+    blockMesh = new THREE.InstancedMesh(BOX_GEO, INST_MAT, Math.max(n, 1));
+    blockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    blockMesh.frustumCulled = false;
+    world.add(blockMesh);
+  } else if (blockMesh.instanceMatrix.count < n) {
+    world.remove(blockMesh); blockMesh.dispose();
     blockMesh = new THREE.InstancedMesh(BOX_GEO, INST_MAT, Math.max(n, 1));
     blockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     blockMesh.frustumCulled = false;
     world.add(blockMesh);
   }
   for (let i = 0; i < n; i++) {
-    const b = blocks[i], y0 = b.y || 0, h = Math.max(topY(b) - y0, .02);
+    const b = boxBlocks[i], y0 = blockBase(b), h = Math.max(topY(b) - y0, .02);
     _p.set(b.x, y0 + h / 2, b.z);
     _q.setFromAxisAngle(_up, -(b.rot || 0) * DEG);
     _sc.set(Math.max(b.w, .02), h, Math.max(b.d, .02));
@@ -373,6 +485,8 @@ function syncBlocks() {
   blockMesh.count = n;
   blockMesh.instanceMatrix.needsUpdate = true;
   if (blockMesh.instanceColor) blockMesh.instanceColor.needsUpdate = true;
+
+  for (const [id, arr] of byModel) buildModelInstances(id, arr);
 }
 
 function updateScene() {
@@ -391,7 +505,7 @@ function blockAtRay(sx, sy) {
   for (const b of S.map.blocks) {
     const [ox, oz] = unrot2(o.x - b.x, o.z - b.z, b.rot || 0);
     const [dx, dz] = unrot2(d.x, d.z, b.rot || 0);
-    const y0 = b.y || 0, y1 = topY(b);
+    const y0 = blockBase(b), y1 = topY(b);
     let t0 = -Infinity, t1 = Infinity, ok = true;
     const slab = (oo, dd, lo, hi) => {
       if (Math.abs(dd) < 1e-9) return oo >= lo && oo <= hi;
@@ -453,7 +567,7 @@ function draw() {
 
   // selection
   if (S.sel && S.selKind === 'block' && blocks.includes(S.sel)) {
-    const b = S.sel, y = topY(b), y0 = b.y || 0;
+    const b = S.sel, y = topY(b), y0 = blockBase(b);
     const corners = blockCorners(b);
     ctx.strokeStyle = '#7fd0ff'; ctx.lineWidth = 2;
     ctx.beginPath();
@@ -758,6 +872,11 @@ function pasteClip() {
   renderInsp();
   return true;
 }
+const DEFAULT_BLOCK_DIMS = [10, 10, 8];
+function defaultDims(b) {
+  const m = BUILDING_MODELS.find(m => m.id === b.model);
+  return m?.dims || DEFAULT_BLOCK_DIMS;
+}
 function defaultItem() {
   const keys = Object.keys(S.items?.pickups || {});
   return keys.includes('medkit') ? 'medkit' : keys[0] || 'medkit';
@@ -787,6 +906,14 @@ insp.addEventListener('input', e => {
 insp.addEventListener('click', e => {
   const a = e.target.dataset.act;
   if (a === 'del') delSel();
+  if (a === 'dims' && S.selKind === 'block') {
+    snapshot();
+    const [w, d, h] = defaultDims(S.sel);
+    Object.assign(S.sel, { w, d, h });
+    clampInsideMap(S.sel);
+    markDirty(); renderInsp();
+    toast(`Default dimensions ${w} × ${d} × ${h} m`);
+  }
   if (a === 'dup' && S.selKind === 'block') {
     snapshot();
     const b = { ...S.sel, x: S.sel.x + 3, z: S.sel.z + 3 };
@@ -820,6 +947,7 @@ function renderInsp(light) {
       ${row('x', 'x', r2(o.x), 'number', .5)}${row('z', 'z', r2(o.z), 'number', .5)}
       ${row('width', 'w', r2(o.w), 'number', .5)}${row('depth', 'd', r2(o.d), 'number', .5)}
       ${row('height', 'h', r2(o.h), 'number', .5)}
+      ${o.kind === 'building' ? `<div class="row"><button data-act="dims" style="flex:1" title="Reset width, depth and height to this model's intended size (floors stay walkable)">Default dimensions</button></div>` : ''}
       ${row('rotation °', 'rot', r2(o.rot || 0), 'number', 5)}
       <div class="row"><label>solid</label><input data-k="solid" type="checkbox" ${o.solid !== false ? 'checked' : ''} style="flex:0"></div>
       <div class="row"><label>color</label><input data-k="color" type="color" value="${colorOf(o)}" style="flex:1;padding:2px;height:26px"><button data-act="color-auto" title="Reset to automatic color">auto</button></div>
