@@ -577,6 +577,7 @@ const settings = {
   labels: savedSettings.labels !== false,
   leftHand: savedSettings.leftHand === true,
   crosshair: CROSSHAIRS.includes(savedSettings.crosshair) ? savedSettings.crosshair : 'circle',
+  touch: savedSettings.touch === undefined ? !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) : savedSettings.touch === true,
   sensitivity: Math.max(.2, Math.min(3, +savedSettings.sensitivity || 1)),
   adsSensitivity: Math.max(.2, Math.min(2, +savedSettings.adsSensitivity || .8)),
   padSensitivity: Math.max(.2, Math.min(3, +savedSettings.padSensitivity || 1)),
