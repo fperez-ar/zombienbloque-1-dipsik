@@ -5,7 +5,7 @@ const http = require('http');
 
 const { useDataDir, cleanup, TEST_MAP } = require('./helpers/data-dir');
 const d = useDataDir();            // must run before the server is required
-const server = require('../server.js');
+const server = require('../src/server.js');
 
 let base;
 

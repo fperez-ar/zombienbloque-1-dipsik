@@ -2,12 +2,12 @@
   "name": "block-zombies-lan",
   "version": "1.0.0",
   "private": true,
-  "main": "server.js",
+  "main": "src/server.js",
   "engines": {
     "node": ">=22.12"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node src/server.js",
     "test": "node --test test/*.test.js",
     "test:coverage": "c8 node --test test/*.test.js",
     "test:e2e": "node --test e2e/*.test.js",
@@ -23,11 +23,11 @@
   },
   "c8": {
     "include": [
-      "server.js",
-      "osm.js",
-      "terrain.js",
-      "blosm.js",
-      "src/**/*.js",
+      "src/server.js",
+      "src/osm.js",
+      "src/terrain.js",
+      "src/blosm.js",
+      "src/zombies.js",
       "public/metrics.js",
       "public/buildings.js"
     ],

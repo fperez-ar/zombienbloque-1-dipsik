@@ -114,7 +114,7 @@ the **From file** input with an Overpass/Overpass Turbo JSON export.
 ## Enemies
 
 All enemies are blocky box characters built in `public/client.js`
-(`makeBlocky`, `makeBird`, `makeHorse`) and simulated by `server.js`.
+(`makeBlocky`, `makeBird`, `makeHorse`) and simulated by `src/server.js`.
 
 - **Zombies** — walkers that follow the nearest live player, collide with
   blocks and hit at melee range.
@@ -165,7 +165,7 @@ client animates the wing flap, the horse gallop and the rear-up.
 
 Enemy behaviour is a state machine in `src/zombies.js`. Walkers use `chase`,
 `attack` and `siege` (melee a barricade). Birds use `climb` and `dive`. Chargers
-use `approach`, `flee`, `windup`, `charge` and `pause`. `server.js` calls
+use `approach`, `flee`, `windup`, `charge` and `pause`. `src/server.js` calls
 `stepZombie(z, env)` for each enemy and injects map helpers, live players and
 barricades through `env`. The current state is stored in `z.mode`.
 
@@ -289,7 +289,7 @@ building block also gets a **Default dimensions** button that resets `w × d × 
 to the model's intended size from the `dims` entry in `public/buildings.js`
 (plain blocks fall back to 10 × 10 × 8). The authored heights keep every
 interior storey at or above `MIN_STOREY`, so floors stay walkable. The id list
-lives in `public/buildings.js`; `server.js` imports it, so there is one table to
+lives in `public/buildings.js`; `src/server.js` imports it, so there is one table to
 edit. Models missing at load time fall back to the box.
 
 `stairs` is the only model with physics: the client treats its footprint as a
@@ -303,7 +303,7 @@ Every model is hollowed out by `cut_enter()` in `tools/make_buildings.py` (one
 joined boolean cutter: the interior void plus a channel for each door), so
 players and zombies walk in through the modelled doorways. The same script
 writes `public/buildings.enter.json`, which is the single source of truth for
-collision: `client.js` (`enterGeom`) and `server.js` (`enterParts`) read it, so
+collision: `client.js` (`enterGeom`) and `src/server.js` (`enterParts`) read it, so
 nothing has to be kept in sync by hand.
 
 Per model the file holds fractions of the normalized model — `halfW`, `halfD`
@@ -369,12 +369,12 @@ real server, joins a match in Chromium, checks that the HUD appears, that `W`
 moves the player, that wave zombies spawn and close in, and that the editor
 loads a map. Any console error or page exception fails the run.
 
-Coverage is measured for the server modules (`server.js`, `osm.js`,
-`terrain.js`, `blosm.js`, `src/`, `public/metrics.js`, `public/buildings.js`).
+Coverage is measured for the server modules (`src/server.js`, `src/osm.js`,
+`src/terrain.js`, `src/blosm.js`, `src/zombies.js`, `public/metrics.js`, `public/buildings.js`).
 `public/client.js` and `public/editor.js` run in the browser and are covered by
 the e2e run instead. Current totals: ~75% statements, ~67% branches; the
 thresholds sit just under that (70/70/75/65) so a real regression fails the run.
-`blosm.js` and the network half of `terrain.js` need Blender or Overpass, so
+`src/blosm.js` and the network half of `src/terrain.js` need Blender or Overpass, so
 their coverage stays low by design.
 
 ## Controls in game

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { osmToMap, osmToMapFromJson, osmToXml } = require('../osm');
+const { osmToMap, osmToMapFromJson, osmToXml } = require('../src/osm');
 
 const LAT = 48.2, LON = 16.37, D = 0.00015; // ~16 m
 

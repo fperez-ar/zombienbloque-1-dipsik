@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const { fetchOsmData, fetchOsmMap, geocode, osmToMap, osmToMapFromJson, osmToXml } = require('./osm');
 const { buildTerrain, heightAt } = require('./terrain');
 const { buildAccurateBuildings } = require('./blosm');
-const { stepZombie, flyAlt } = require('./src/zombies');
+const { stepZombie, flyAlt } = require('./zombies');
 
 // public/metrics.js is an ES module; require() of ESM needs Node >= 22.12
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -15,7 +15,7 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 12)) {
   console.error(`Node >= 22.12 required, running ${process.versions.node}. Run "nvm use" (see .nvmrc).`);
   process.exit(1);
 }
-const { WALK_IN, MIN_STOREY, STEP_UP } = require('./public/metrics.js');
+const { WALK_IN, MIN_STOREY, STEP_UP } = require('../public/metrics.js');
 
 const PORT = +process.env.PORT || 3000;
 const LOG_LEVEL = (process.env.LOG_LEVEL || 'info').toLowerCase();
@@ -25,14 +25,14 @@ function log(level, ...args) { if (LEVELS[level] >= LOG_AT) console[level === 'd
 if (!(LOG_LEVEL in LEVELS)) log('warn', `unknown LOG_LEVEL "${LOG_LEVEL}", using info`);
 const TICK = 20, DT = 1 / TICK;
 const MAX_ZOMBIES = 30;
-const PUBLIC = path.join(__dirname, 'public');
-const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
-const THREE_EXAMPLES = path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm');
+const PUBLIC = path.join(__dirname, '..', 'public');
+const THREE_DIR = path.join(__dirname, '..', 'node_modules', 'three', 'build');
+const THREE_EXAMPLES = path.join(__dirname, '..', 'node_modules', 'three', 'examples', 'jsm');
 const ITEM_CATEGORIES = ['drops', 'weapons', 'pickups', 'zombies'];
 // Data dirs are overridable so tests can run against fixtures instead of the repo.
-const ITEMS_DIR = path.resolve(process.env.ITEMS_DIR || path.join(__dirname, 'items'));
-const MAPS_DIR = path.resolve(process.env.MAPS_DIR || path.join(__dirname, 'maps'));
-const CONFIG_PATH = path.resolve(process.env.CONFIG_PATH || path.join(__dirname, 'config.json'));
+const ITEMS_DIR = path.resolve(process.env.ITEMS_DIR || path.join(__dirname, '..', 'items'));
+const MAPS_DIR = path.resolve(process.env.MAPS_DIR || path.join(__dirname, '..', 'maps'));
+const CONFIG_PATH = path.resolve(process.env.CONFIG_PATH || path.join(__dirname, '..', 'config.json'));
 fs.mkdirSync(MAPS_DIR, { recursive: true });
 
 function loadItems() {
@@ -64,13 +64,13 @@ fs.watch(ITEMS_DIR, { persistent: false }, () => {
 /* ---------------- maps ---------------- */
 const KIND_DEFAULT_H = { building: 8, road: 0.06, wall: 4, water: 0.05 };
 /* One catalog for the editor and the server whitelist: public/buildings.js. */
-const { BUILDING_MODELS: BUILDING_CATALOG } = require('./public/buildings.js');
+const { BUILDING_MODELS: BUILDING_CATALOG } = require('../public/buildings.js');
 const BUILDING_MODELS = new Set(BUILDING_CATALOG.map(m => m.id));
 /* Enterable models: shell collision instead of the full box. Geometry comes from
    public/buildings.enter.json (tools/make_buildings.py) - the same file the
    client reads. Front of the model is local +Z; boxes are built in world units.
    Keep this in sync with enterGeom() in public/client.js. */
-const ENTERABLE = require('./public/buildings.enter.json');
+const ENTERABLE = require('../public/buildings.enter.json');
 const PLAYER_EYE = 1.6;   // camera height above a player's feet
 const GRID_CELL = 8;      // obstacle index cell size, meters
 const enterCache = new WeakMap();
@@ -377,7 +377,7 @@ function handler(req, res) {
   });
 }
 
-const keyPath = path.join(__dirname, 'key.pem'), certPath = path.join(__dirname, 'cert.pem');
+const keyPath = path.join(__dirname, '..', 'key.pem'), certPath = path.join(__dirname, '..', 'cert.pem');
 const useTLS = fs.existsSync(keyPath) && fs.existsSync(certPath);
 const server = useTLS
   ? https.createServer({ key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }, handler)

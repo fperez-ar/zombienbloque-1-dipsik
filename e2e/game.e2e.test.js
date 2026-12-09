@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 
 const { useDataDir, cleanup } = require('../test/helpers/data-dir');
 const d = useDataDir();                     // before the server is required
-const server = require('../server.js');
+const server = require('../src/server.js');
 
 // Noise the browser prints regardless of the app (GPU sandbox in CI).
 const IGNORE = [/Failed to load resource.*favicon/i, /WebGL.*(fallback|software|SwiftShader)/i, /GroupMarkerNotSet/i, /GPU stall/i];

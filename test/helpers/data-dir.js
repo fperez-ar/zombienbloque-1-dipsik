@@ -37,7 +37,7 @@ function makeDataDir() {
   return { dir, itemsDir, mapsDir, configPath };
 }
 
-// Must run before require('../../server.js'): the data dirs are read at load.
+// Must run before require('../../src/server.js'): the data dirs are read at load.
 function useDataDir() {
   const d = makeDataDir();
   process.env.ITEMS_DIR = d.itemsDir;

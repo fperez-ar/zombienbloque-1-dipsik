@@ -15,7 +15,7 @@ entry.
 - Geometry script: `tools/make_buildings.py`
 - GLBs: `public/models/buildings/<id>.glb`
 - Catalog: `public/buildings.js` (`BUILDING_MODELS`)
-- Server whitelist: `BUILDING_MODELS` in `server.js`
+- Server whitelist: `BUILDING_MODELS` in `src/server.js`
 - Editor dropdown: `public/editor.js` (uses the catalog)
 - Client render: `buildWorld()` in `public/client.js` (uses the catalog)
 
@@ -68,7 +68,7 @@ Only two edits for a normal new model:
 1. `public/buildings.js` — add `{ id: '<id>', label: 'Building F — ...', dims: [w, d, h] }`.
    `dims` is the editor's **Default dimensions** target; keep interior storeys
    (`levels`/`top` in `buildings.enter.json`) at or above `MIN_STOREY` (2.3 m).
-2. `server.js` — add `'<id>'` to the `BUILDING_MODELS` set (next to
+2. `src/server.js` — add `'<id>'` to the `BUILDING_MODELS` set (next to
    `ENTERABLE`, which reads the enter specs). Without this, `sanitizeBlock`
    strips `model` on save.
 
@@ -100,10 +100,10 @@ standoff, not by nudging by float noise.
 Syntax check and API round-trip:
 
 ```sh
-node --check server.js
+node --check src/server.js
 for f in public/client.js public/editor.js public/buildings.js; do cp "$f" /tmp/c.mjs; node --check /tmp/c.mjs; done
 
-PORT=3111 node server.js &
+PORT=3111 node src/server.js &
 curl -s -X PUT localhost:3111/api/maps/tmp -H 'content-type: application/json' \
   -d '{"name":"T","size":100,"blocks":[{"x":0,"z":0,"w":10,"d":8,"h":8,"kind":"building","model":"<id>"}]}'
 curl -s localhost:3111/api/maps/tmp   # model must survive sanitizeBlock

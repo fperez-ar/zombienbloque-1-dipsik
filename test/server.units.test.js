@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 
 const { useDataDir, cleanup } = require('./helpers/data-dir');
 const d = useDataDir();
-const server = require('../server.js');
+const server = require('../src/server.js');
 
 let me;
 

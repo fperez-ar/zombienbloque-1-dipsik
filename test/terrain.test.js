@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { heightAt } = require('../terrain');
+const { heightAt } = require('../src/terrain');
 
 const GRID2 = { cols: 2, rows: 2, size: 10, heights: [0, 10, 20, 30] };
 

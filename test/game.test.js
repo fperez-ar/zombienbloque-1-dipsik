@@ -5,7 +5,7 @@ const WebSocket = require('ws');
 
 const { useDataDir, cleanup } = require('./helpers/data-dir');
 const d = useDataDir();
-const server = require('../server.js');
+const server = require('../src/server.js');
 
 let ws, me, inbox = [];
 

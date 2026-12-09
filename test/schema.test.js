@@ -129,7 +129,7 @@ test('the server block list is the catalog', () => {
   process.env.MAPS_DIR = d.mapsDir;
   process.env.CONFIG_PATH = d.configPath;
   process.env.LOG_LEVEL = 'silent';
-  const server = require('../server.js');
+  const server = require('../src/server.js');
   try {
     assert.deepEqual([...server.BUILDING_MODELS].sort(), catalog.map(m => m.id).sort());
   } finally {
