@@ -68,6 +68,10 @@ const waveModText = m => {
   const t = typeof m === 'string' ? m : m.target;
   return `increased ${t === 'bird' ? 'birds' : t === 'normal' ? 'normal zombies' : `${t} zombies`}`;
 };
+const pctText = v => `+${Math.round((v - 1) * 100)}%`;
+function upgradeText(p) {
+  return `speed ${pctText(p.up.speed)}, health ${pctText(p.up.health)}, drop ${pctText(p.up.drop)}`;
+}
 function zombieLabel(z) {
   const cfg = items.zombies[z.type] || {};
   return `${cfg.name || z.type} zombie #${z.id}`;
@@ -471,7 +475,7 @@ function startWave() {
 function endWave() {
   game.state = 'intermission'; game.timer = 8; gfx.waveMod = null;
   for (const p of players.values()) {
-    if (!p.alive) resetPlayer(p, false); else p.hp = Math.min(100, p.hp + 20);
+    if (!p.alive) resetPlayer(p, false); else p.hp = Math.min(p.maxHp, p.hp + 20);
   }
   toast(`Wave ${game.n} cleared. Downed players are back up.`);
 }
@@ -582,9 +586,10 @@ function spawnZombie() {
 }
 
 function dropConfig() { return map.drops && map.drops.table ? map.drops : items.drops; }
-function rollDrop(z) {
+function rollDrop(z, killer) {
   const d = dropConfig(), cfg = items.zombies[z.type] || {};
-  if (Math.random() > d.baseChance * (cfg.dropMult ?? 1)) return;
+  const up = killer?.up?.drop ?? 1;
+  if (Math.random() > d.baseChance * (cfg.dropMult ?? 1) * up) return;
   const pool = d.table.filter(e => (e.minWave || 0) <= game.n && items.pickups[e.item]);
   const total = pool.reduce((s, e) => s + (e.weight || 0), 0);
   if (!total) return;
@@ -625,8 +630,8 @@ function applyPickup(p, key) {
   if (!def) return true;
   switch (def.type) {
     case 'health':
-      if (p.hp >= 100) return false;
-      p.hp = Math.min(100, p.hp + def.amount); break;
+      if (p.hp >= p.maxHp) return false;
+      p.hp = Math.min(p.maxHp, p.hp + def.amount); break;
     case 'ammo': {
       let any = false;
       for (const w of Object.keys(p.weapons)) {
@@ -647,6 +652,15 @@ function applyPickup(p, key) {
       p.ammo[def.weapon] = Math.min(wd.maxAmmo, (p.ammo[def.weapon] || 0) + (def.ammo ?? wd.startAmmo));
       p.cur = def.weapon; break;
     }
+    case 'upgrade': {
+      const pct = num(def.pct, 0.05);
+      if (def.stat === 'speed') p.up.speed *= 1 + pct;
+      else if (def.stat === 'health') { p.maxHp *= 1 + pct; p.up.health *= 1 + pct; p.hp = Math.min(p.maxHp, p.hp + p.maxHp * pct); }
+      else if (def.stat === 'drop') p.up.drop *= 1 + pct;
+      else { console.warn(`upgrade ${key}: unknown stat "${def.stat}"`); return true; }
+      send(p, { t: 'msg', text: `${def.label || key} (total: ${upgradeText(p)})` });
+      return true;
+    }
     case 'powerup':
       applyPowerup(def, key); return true;
     case 'nuke':
@@ -660,7 +674,7 @@ function killZombie(z, killer, noDrop) {
   if (!zombies.delete(z.id)) return;
   const cfg = items.zombies[z.type] || {};
   if (killer) { killer.kills++; killer.score += cfg.score || 60; }
-  if (!noDrop) rollDrop(z);
+  if (!noDrop) rollDrop(z, killer);
 }
 
 function shoot(p, m) {
@@ -1000,7 +1014,7 @@ function tick() {
     if (p.ws.readyState !== 1) continue;
     p.ws.send(snap);
     const order = Object.keys(items.weapons).filter(w => p.weapons[w]);
-    send(p, { t: 'me', hp: Math.round(p.hp), alive: p.alive, weapons: order, ammo: p.ammo, cur: p.cur });
+    send(p, { t: 'me', hp: Math.round(p.hp / p.maxHp * 100), maxHp: Math.round(p.maxHp), up: p.up, alive: p.alive, weapons: order, ammo: p.ammo, cur: p.cur });
   }
 }
 setInterval(tick, 1000 / TICK);

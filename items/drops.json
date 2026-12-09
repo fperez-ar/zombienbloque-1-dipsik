@@ -56,6 +56,18 @@
       "weight": 4
     },
     {
+      "item": "speed_upgrade",
+      "weight": 4
+    },
+    {
+      "item": "health_upgrade",
+      "weight": 4
+    },
+    {
+      "item": "drop_upgrade",
+      "weight": 4
+    },
+    {
       "item": "nuke",
       "minWave": 3,
       "weight": 2

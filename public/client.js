@@ -4,7 +4,7 @@ import { BUILDING_MODELS } from './buildings.js';
 
 const $ = id => document.getElementById(id);
 let ws, myId = null, items = null, arena = 30, joined = false, mapName = '', spawnPos = { x: 0, z: 0 };
-const me = { hp: 100, alive: true, weapons: ['pistol'], ammo: {}, cur: 'pistol' };
+const me = { hp: 100, maxHp: 100, up: { speed: 1, health: 1, drop: 1 }, alive: true, weapons: ['pistol'], ammo: {}, cur: 'pistol' };
 const wave = { n: 0, state: 'intermission', timer: 0, left: 0 };
 const gfx = { d: 0, i: 0, b: 0, m: 0, mg: 8, mj: 8, nw: null, wm: null };
 const waveModText = m => {
@@ -947,8 +947,16 @@ function updateHud() {
   if (gfx.m > 0) buffs.push(`Moon gravity ${gfx.m}s`);
   if (gfx.wm) buffs.push(`This wave: ${waveModText(gfx.wm)}`);
   else if (gfx.nw) buffs.push(`Next wave: ${waveModText(gfx.nw)}`);
+  const ups = [];
+  if (me.up) {
+    const pct = v => Math.round((v - 1) * 100);
+    if (pct(me.up.speed)) ups.push(`Speed +${pct(me.up.speed)}%`);
+    if (pct(me.up.health)) ups.push(`Health +${pct(me.up.health)}%`);
+    if (pct(me.up.drop)) ups.push(`Drop rate +${pct(me.up.drop)}%`);
+  }
   if (perk) buffs.push(`Perk: ${perkName()}`);
   $('buff').textContent = buffs.join('  ');
+  $('ups').textContent = ups.join('\n');
   $('down').style.display = me.alive ? 'none' : 'block';
   $('mapname').textContent = mapName;
   $('wave').textContent = wave.state === 'intermission' ? `Wave ${wave.n + 1} in ${wave.timer}s`
@@ -983,7 +991,7 @@ function onMessage(m) {
     case 'snap': onSnap(m); break;
     case 'me': {
       const wasAlive = me.alive;
-      Object.assign(me, { hp: m.hp, alive: m.alive, weapons: m.weapons, ammo: m.ammo });
+      Object.assign(me, { hp: m.hp, maxHp: m.maxHp, up: m.up, alive: m.alive, weapons: m.weapons, ammo: m.ammo });
       if (m.cur !== me.cur && performance.now() - selectedAt > 400) me.cur = m.cur;
       if (!wasAlive && m.alive) { pos.x = spawnPos.x; pos.z = spawnPos.z; pos.y = 0; }
       break;

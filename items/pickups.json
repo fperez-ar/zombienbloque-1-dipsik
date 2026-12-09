@@ -21,6 +21,22 @@
     "mult": 2,
     "type": "powerup"
   },
+  "drop_upgrade": {
+    "color": "#ffd166",
+    "effect": "upgrade",
+    "label": "Drop rate +2%",
+    "pct": 0.02,
+    "stat": "drop",
+    "type": "upgrade"
+  },
+  "health_upgrade": {
+    "color": "#7dff9e",
+    "effect": "upgrade",
+    "label": "Max health +5%",
+    "pct": 0.05,
+    "stat": "health",
+    "type": "upgrade"
+  },
   "invulnerability": {
     "color": "#7dff9e",
     "duration": 12,
@@ -36,6 +52,14 @@
     "jump": 8,
     "label": "Moon gravity",
     "type": "powerup"
+  },
+  "speed_upgrade": {
+    "color": "#7fe7ff",
+    "effect": "upgrade",
+    "label": "Move speed +5%",
+    "pct": 0.05,
+    "stat": "speed",
+    "type": "upgrade"
   },
   "wave_modifier": {
     "color": "#ffad5c",
