@@ -1164,6 +1164,7 @@ function openSettings() {
   $('s-padsens').value = settings.padSensitivity; $('s-padsensv').textContent = settings.padSensitivity.toFixed(2);
   $('s-aimstrength').value = settings.autoAimStrength; $('s-aimstrengthv').textContent = settings.autoAimStrength.toFixed(2);
   $('s-autoaim').checked = settings.autoAim;
+  $('s-touch').checked = settings.touch;
   renderKeymap();
   renderPadmap();
   $('settings').classList.add('show');
