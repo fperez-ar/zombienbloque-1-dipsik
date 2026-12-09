@@ -6,7 +6,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0f131a; color: #e8edf5; font: 13px/1.4 system-ui, sans-serif; user-select: none; }
+  #gl { position: absolute; inset: 0; width: 100%; height: 100%; }
   #cv { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #views { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 3; background: rgba(16,21,30,.85); border: 1px solid #263041; border-radius: 6px; padding: 6px; }
+  #views button { padding: 5px 10px; font-size: 12px; }
+  #views button.on { background: #2f5f9b; border-color: #6ea8e0; }
   #top { position: absolute; top: 0; left: 0; right: 0; height: 46px; display: flex; gap: 8px; align-items: center; padding: 0 10px; background: rgba(16,21,30,.94); border-bottom: 1px solid #263041; z-index: 3; }
   #top b { font-size: 14px; letter-spacing: .5px; color: #9fd0ff; }
   input, select, button, textarea { font: inherit; color: #e8edf5; background: #1a2230; border: 1px solid #2c3a4f; border-radius: 5px; padding: 5px 8px; outline: 0; }
@@ -74,9 +78,17 @@
   .card { border: 1px solid #24314a; border-radius: 6px; padding: 8px; margin-bottom: 8px; background: #141d2a; }
   .card .chead { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
   .card .chead input { flex: 1; }
+  .card.collapsed .chead { margin-bottom: 0; }
+  .card.collapsed .grid { display: none; }
+  .tog { flex: none; width: 20px; padding: 2px 0; background: transparent; border: 1px solid transparent; color: #9fd0ff; line-height: 1; }
+  .tog:hover { background: #223049; border-color: #2c3a4f; }
+  .panel.collapsed .body { display: none; }
+  #multi-panels .panel.collapsed { align-self: flex-start; height: auto; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .grid label { display: flex; flex-direction: column; font-size: 10px; opacity: .7; gap: 2px; }
   .grid label input, .grid label select { width: 100%; }
+  .hinttip { border-bottom: 1px dotted currentColor; cursor: help; width: fit-content; }
+  #hinttip { position: fixed; z-index: 10000; max-width: 260px; background: #0d1420; color: #dfe7f5; border: 1px solid #35507a; border-radius: 6px; padding: 6px 8px; font-size: 11px; line-height: 1.35; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
   .droprow { display: grid; grid-template-columns: 1fr 64px 64px 30px; gap: 6px; margin-bottom: 4px; }
   table.maps { width: 100%; border-collapse: collapse; }
   table.maps td { padding: 6px 8px; border-bottom: 1px solid #223048; }
@@ -85,6 +97,7 @@
 </style>
 </head>
 <body>
+<canvas id="gl"></canvas>
 <canvas id="cv"></canvas>
 
 <div id="top">
@@ -115,7 +128,14 @@
 
 <div id="legend">
   drag: LMB select/move · RMB/middle/space: pan · wheel: zoom<br>
+  free view: RMB drag orbits · Shift+RMB pans · 1 topdown · 2 isometric · 3 free<br>
   Ctrl+Z undo · Del remove · 1 m snap · Alt: no snap
+</div>
+
+<div id="views">
+  <button data-view="2d" class="on" title="Top-down 2D view (1)">2D</button>
+  <button data-view="iso" title="Isometric view (2)">Isometric</button>
+  <button data-view="free" title="Free 3D orbit view (3)">Free</button>
 </div>
 
 <div id="insp"></div>
@@ -133,6 +153,7 @@
   </div>
 </div>
 
+<script type="importmap">{ "imports": { "three": "/three/three.module.js" } }</script>
 <script type="module" src="editor.js"></script>
 </body>
 </html>

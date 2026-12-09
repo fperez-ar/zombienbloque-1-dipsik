@@ -36,8 +36,15 @@ Tools (left side, keys in brackets):
   get an item name and a respawn time.
 - Erase [X] — click to delete.
 
-Pan with the right mouse button, middle button or `Space` + drag. Zoom with the
-wheel. `Delete` removes the selection, `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo,
+The view is a true 3D viewport. Use the buttons in the bottom-right corner or
+the number keys to switch: `1` top-down (2D), `2` isometric, `3` free.
+
+- In every view, pan with the right mouse button, middle button or `Space` +
+  drag, and zoom with the wheel (the point under the cursor stays put).
+- In the free view, drag with the right mouse button to orbit the camera and
+  `Shift` + right-drag to pan.
+
+`Delete` removes the selection, `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo,
 `Ctrl+S` saves.
 
 ## Elevation

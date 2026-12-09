@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { BUILDING_MODELS } from './buildings.js';
 
 const $ = id => document.getElementById(id);
@@ -9,7 +10,7 @@ const S = {
   id: null, active: null,
   map: { name: 'Untitled', size: 150, blocks: [], playerSpawns: [], zombieSpawns: [], itemSpawns: [], origin: null },
   tool: 'select', sel: null, selKind: null,
-  view: { x: 0, y: 0, k: 4 },
+  view: { x: 0, y: 0, k: 4, yaw: 0, pitch: 90, mode: '2d' },
   drag: null, hover: null, space: false, dirty: false,
   undo: [], redo: [], items: null
 };
@@ -108,16 +109,82 @@ function restore(json) {
   renderInsp();
 }
 
-/* ---------- view ---------- */
+/* ---------- 3D view ---------- */
 function resize() {
   W = innerWidth; H = innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  renderer.setSize(W, H);
 }
-const s2w = (sx, sy) => [(sx - S.view.x) / S.view.k, (sy - S.view.y) / S.view.k];
-const w2s = (wx, wz) => [S.view.x + wx * S.view.k, S.view.y + wz * S.view.k];
+
 const DEG = Math.PI / 180;
 const rot2 = (x, z, deg) => { const a = (deg || 0) * DEG, c = Math.cos(a), s = Math.sin(a); return [x * c - z * s, x * s + z * c]; };
 const unrot2 = (x, z, deg) => { const a = (deg || 0) * DEG, c = Math.cos(a), s = Math.sin(a); return [x * c + z * s, -x * s + z * c]; };
+
+const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true });
+renderer.setPixelRatio(DPR);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f131a);
+scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x1d2a1d, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+sun.position.set(-0.6, 1, 0.8);
+scene.add(sun);
+const world = new THREE.Group();
+scene.add(world);
+const TERRAIN_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: .88 });
+
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 20000);
+camera.up.set(0, 0, -1);
+
+const VIEW_PRESETS = { '2d': [0, 90], iso: [-45, 35.264], free: [-35, 55] };
+function setView(mode) {
+  const v = S.view, wasFree = v.mode === 'free';
+  const p = VIEW_PRESETS[mode];
+  if (p && !(mode === 'free' && wasFree)) { v.yaw = p[0]; v.pitch = p[1]; }
+  v.mode = mode;
+  syncViewBtns();
+}
+function syncViewBtns() {
+  for (const b of document.querySelectorAll('#views button')) b.classList.toggle('on', b.dataset.view === S.view.mode);
+}
+for (const b of document.querySelectorAll('#views button')) b.addEventListener('click', () => setView(b.dataset.view));
+
+function syncCamera() {
+  const v = S.view, size = Math.max(S.map.size, 50), dist = size * 2 + 200;
+  const yaw = v.yaw * DEG, pitch = clamp(v.pitch, 2, 90) * DEG, cp = Math.cos(pitch);
+  camera.position.set(v.x + Math.sin(yaw) * cp * dist, Math.sin(pitch) * dist, v.y + Math.cos(yaw) * cp * dist);
+  if (v.pitch > 89.5) camera.up.set(0, 0, -1); else camera.up.set(0, 1, 0);
+  camera.lookAt(v.x, 0, v.y);
+  camera.zoom = v.k;
+  camera.left = -W / 2; camera.right = W / 2; camera.top = H / 2; camera.bottom = -H / 2;
+  camera.near = 0.1; camera.far = dist * 2 + size * 4;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+}
+
+const _v3 = new THREE.Vector3(), _ndc = new THREE.Vector2(), _ray = new THREE.Raycaster();
+const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), _hit = new THREE.Vector3();
+
+function w2s(wx, wz, y = 0) {
+  _v3.set(wx, y, wz).project(camera);
+  return [(_v3.x * .5 + .5) * W, (-_v3.y * .5 + .5) * H];
+}
+function s2w(sx, sy) {
+  _ndc.set((sx / W) * 2 - 1, -(sy / H) * 2 + 1);
+  _ray.setFromCamera(_ndc, camera);
+  if (!_ray.ray.intersectPlane(_plane, _hit)) return [S.view.x, S.view.y];
+  return [_hit.x, _hit.z];
+}
+
+const colorCache = new Map();
+function colorNum(c) {
+  if (typeof c === 'number') return c;
+  let n = colorCache.get(c);
+  if (n === undefined) { n = new THREE.Color(c).getHex(); colorCache.set(c, n); }
+  return n;
+}
+const gridStep = () => S.view.k > 26 ? 1 : S.view.k > 9 ? 5 : 10;
+const topY = b => (b.y || 0) + (b.solid === false ? .15 : Math.max(b.h ?? 8, .1));
+
 function terrainHeightAt(x, z) {
   const t = S.map.terrain;
   if (!t || !Array.isArray(t.heights) || t.cols < 2) return 0;
@@ -155,8 +222,160 @@ function rotHandle(b) {
   return [b.x + dx, b.z + dz];
 }
 function fitView() {
+  S.view.x = 0; S.view.y = 0;
   S.view.k = Math.min(W, H) / (S.map.size * 1.15);
-  S.view.x = W / 2; S.view.y = H / 2;
+}
+
+/* ---------- scene build ---------- */
+let sceneGroup = null, staticSig = '', sceneTerrain = null;
+let blockMesh = null, blockSig = '';
+const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+const INST_MAT = new THREE.MeshLambertMaterial();
+
+function blocksHash() {
+  let h = 2166136261 >>> 0;
+  const mix = v => { h = Math.imul(h ^ ((Math.round(v * 100) | 0)), 16777619) >>> 0; };
+  for (const b of S.map.blocks) {
+    mix(b.x); mix(b.z); mix(b.w); mix(b.d); mix(b.h ?? 8); mix(b.y || 0); mix(b.rot || 0);
+    mix(b.solid === false ? 1 : 0); mix(colorNum(colorOf(b)));
+  }
+  return h + ':' + S.map.blocks.length;
+}
+
+function buildStatic() {
+  if (sceneGroup) {
+    world.remove(sceneGroup);
+    sceneGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  }
+  sceneGroup = new THREE.Group();
+  world.add(sceneGroup);
+  const size = S.map.size, half = size / 2;
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2),
+    new THREE.MeshLambertMaterial({ color: 0x101a15 }));
+  ground.position.y = 0.005;
+  sceneGroup.add(ground);
+
+  // grid, draped over the terrain
+  const step = gridStep(), pts = [];
+  const seg = Math.max(step, size / 96);
+  const draped = (x, z) => terrainHeightAt(x, z) + 0.05;
+  const line = (x0, z0, x1, z1) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / seg));
+    for (let i = 0; i < n; i++) {
+      const t0 = i / n, t1 = (i + 1) / n;
+      const ax = x0 + (x1 - x0) * t0, az = z0 + (z1 - z0) * t0;
+      const bx = x0 + (x1 - x0) * t1, bz = z0 + (z1 - z0) * t1;
+      pts.push(ax, draped(ax, az), az, bx, draped(bx, bz), bz);
+    }
+  };
+  for (let x = Math.ceil(-half / step) * step; x <= half; x += step) line(x, -half, x, half);
+  for (let z = Math.ceil(-half / step) * step; z <= half; z += step) line(-half, z, half, z);
+  const gridGeo = new THREE.BufferGeometry();
+  gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  sceneGroup.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0x22303f })));
+
+  // map bounds
+  const boundsGeo = new THREE.BufferGeometry();
+  boundsGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+    -half, draped(-half, -half), -half, half, draped(half, -half), -half, half, draped(half, half), half, -half, draped(-half, half), half
+  ], 3));
+  sceneGroup.add(new THREE.LineLoop(boundsGeo, new THREE.LineBasicMaterial({ color: 0x3c5a45 })));
+
+  // terrain heightfield
+  const t = S.map.terrain;
+  if (t && t.cols > 1 && t.rows > 1 && Array.isArray(t.heights)) {
+    const tsize = t.size || size, rot = t.rot || 0;
+    let min = Infinity, max = -Infinity;
+    for (const h of t.heights) if (Number.isFinite(h)) { if (h < min) min = h; if (h > max) max = h; }
+    const pos = [], col = [], base = new THREE.Color(0x2f5636), tc = new THREE.Color();
+    const vert = (i, j) => {
+      const x = -tsize / 2 + i / (t.cols - 1) * tsize, z = -tsize / 2 + j / (t.rows - 1) * tsize;
+      const h = Number.isFinite(t.heights[j * t.cols + i]) ? t.heights[j * t.cols + i] : (Number.isFinite(min) ? min : 0);
+      const [rx, rz] = rot2(x, z, rot);
+      return { x: rx, y: h, z: rz, h };
+    };
+    const push = p => {
+      pos.push(p.x, p.y + 0.01, p.z);
+      const rel = max > min ? clamp((p.h - min) / (max - min), 0, 1) : .5;
+      tc.copy(base).multiplyScalar(.55 + rel * .9);
+      col.push(tc.r, tc.g, tc.b);
+    };
+    for (let j = 0; j < t.rows - 1; j++) for (let i = 0; i < t.cols - 1; i++) {
+      const a = vert(i, j), b = vert(i + 1, j), c = vert(i + 1, j + 1), d = vert(i, j + 1);
+      push(a); push(b); push(c); push(a); push(c); push(d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    sceneGroup.add(new THREE.Mesh(geo, TERRAIN_MAT));
+  }
+
+}
+
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3();
+const _sc = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0), _col = new THREE.Color();
+
+function syncBlocks() {
+  const blocks = S.map.blocks, n = blocks.length;
+  const sig = blocksHash();
+  if (sig === blockSig && blockMesh && blockMesh.count === n) return;
+  blockSig = sig;
+  if (!blockMesh || blockMesh.instanceMatrix.count < n) {
+    if (blockMesh) { world.remove(blockMesh); blockMesh.dispose(); }
+    blockMesh = new THREE.InstancedMesh(BOX_GEO, INST_MAT, Math.max(n, 1));
+    blockMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    blockMesh.frustumCulled = false;
+    world.add(blockMesh);
+  }
+  for (let i = 0; i < n; i++) {
+    const b = blocks[i], y0 = b.y || 0, h = Math.max(topY(b) - y0, .02);
+    _p.set(b.x, y0 + h / 2, b.z);
+    _q.setFromAxisAngle(_up, -(b.rot || 0) * DEG);
+    _sc.set(Math.max(b.w, .02), h, Math.max(b.d, .02));
+    _m4.compose(_p, _q, _sc);
+    blockMesh.setMatrixAt(i, _m4);
+    blockMesh.setColorAt(i, _col.setHex(colorNum(colorOf(b))));
+  }
+  blockMesh.count = n;
+  blockMesh.instanceMatrix.needsUpdate = true;
+  if (blockMesh.instanceColor) blockMesh.instanceColor.needsUpdate = true;
+}
+
+function updateScene() {
+  const t = S.map.terrain || null;
+  const sig = S.map.size + ':' + gridStep() + ':' + (t ? t.cols + 'x' + t.rows + 'x' + (t.size || 0) + 'x' + (t.rot || 0) : '-');
+  if (sig !== staticSig || t !== sceneTerrain) { staticSig = sig; sceneTerrain = t; buildStatic(); }
+  syncBlocks();
+}
+
+/* ---------- picking ---------- */
+function blockAtRay(sx, sy) {
+  _ndc.set((sx / W) * 2 - 1, -(sy / H) * 2 + 1);
+  _ray.setFromCamera(_ndc, camera);
+  const o = _ray.ray.origin, d = _ray.ray.direction;
+  let best = null, bestT = Infinity;
+  for (const b of S.map.blocks) {
+    const [ox, oz] = unrot2(o.x - b.x, o.z - b.z, b.rot || 0);
+    const [dx, dz] = unrot2(d.x, d.z, b.rot || 0);
+    const y0 = b.y || 0, y1 = topY(b);
+    let t0 = -Infinity, t1 = Infinity, ok = true;
+    const slab = (oo, dd, lo, hi) => {
+      if (Math.abs(dd) < 1e-9) return oo >= lo && oo <= hi;
+      let a = (lo - oo) / dd, c = (hi - oo) / dd;
+      if (a > c) [a, c] = [c, a];
+      t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+      return t0 <= t1;
+    };
+    if (!slab(o.y, d.y, y0, y1)) ok = false;
+    if (ok && !slab(ox, dx, -b.w / 2, b.w / 2)) ok = false;
+    if (ok && !slab(oz, dz, -b.d / 2, b.d / 2)) ok = false;
+    if (!ok) continue;
+    const tHit = t0 > 0 ? t0 : t1;
+    if (tHit > 0 && tHit < bestT) { bestT = tHit; best = b; }
+  }
+  return best ? { kind: 'block', obj: best, index: S.map.blocks.indexOf(best) } : null;
 }
 
 /* ---------- drawing ---------- */
@@ -167,113 +386,24 @@ function terrainExtent(t) {
   return [min, max];
 }
 
-function drawTerrain(k) {
-  const t = S.map.terrain;
-  if (!t || !Array.isArray(t.heights) || t.cols < 2) return;
-  const size = t.size || S.map.size, N = 256;
-  if (!S._tl || S._tl.t !== t || S._tl.size !== size) {
-    const [min, max] = terrainExtent(t);
-    const cv2 = document.createElement('canvas'); cv2.width = cv2.height = N;
-    const g2 = cv2.getContext('2d'), img = g2.createImageData(N, N);
-    for (let py = 0; py < N; py++) {
-      const wz = -size / 2 + (py + .5) / N * size;
-      for (let px = 0; px < N; px++) {
-        let wx = -size / 2 + (px + .5) / N * size;
-        let u = wx, v = wz;
-        if (t.rot) [u, v] = unrot2(wx, wz, t.rot);
-        const tu = clamp((u + size / 2) / size, 0, 1) * (t.cols - 1);
-        const tv = clamp((v + size / 2) / size, 0, 1) * (t.rows - 1);
-        const i0 = Math.floor(tu), j0 = Math.floor(tv);
-        const i1 = Math.min(t.cols - 1, i0 + 1), j1 = Math.min(t.rows - 1, j0 + 1);
-        const fu = tu - i0, fv = tv - j0;
-        const h = (j, i) => Number.isFinite(t.heights[j * t.cols + i]) ? t.heights[j * t.cols + i] : 0;
-        const hh = (h(j0, i0) * (1 - fu) + h(j0, i1) * fu) * (1 - fv) + (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
-        const rel = max > min ? (hh - min) / (max - min) : .5;
-        const o = (py * N + px) * 4;
-        img.data[o] = 42 + rel * 86;
-        img.data[o + 1] = 78 + rel * 52;
-        img.data[o + 2] = 48 + rel * 26;
-        img.data[o + 3] = 120;
-      }
-    }
-    g2.putImageData(img, 0, 0);
-    S._tl = { t, size, cv: cv2, min, max };
-  }
-  const { cv: tex, min, max } = S._tl;
-  const [sx, sy] = w2s(-size / 2, -size / 2);
-  ctx.save();
-  ctx.beginPath(); ctx.rect(...w2s(-size / 2, -size / 2), size * k, size * k); ctx.clip();
-  ctx.imageSmoothingEnabled = true;
-  ctx.globalAlpha = .85;
-  if (t.rot) {
-    const [cx, cy] = w2s(0, 0);
-    ctx.translate(cx, cy); ctx.rotate(t.rot * DEG); ctx.translate(-cx, -cy);
-  }
-  ctx.drawImage(tex, sx, sy, size * k, size * k);
-  ctx.restore();
-  S._elev = [min, max];
-}
-
 function draw() {
+  syncCamera();
+  updateScene();
+  renderer.render(scene, camera);
+
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = '#0f131a'; ctx.fillRect(0, 0, W, H);
-  const k = S.view.k, half = S.map.size / 2;
-  const [wx0, wz0] = s2w(0, 0), [wx1, wz1] = s2w(W, H);
-
-  // grid
-  const step = k > 26 ? 1 : k > 9 ? 5 : 10;
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = '#18202c';
-  ctx.beginPath();
-  for (let x = Math.floor(wx0 / step) * step; x <= wx1; x += step) { const sx = w2s(x, 0)[0]; ctx.moveTo(sx, 0); ctx.lineTo(sx, H); }
-  for (let z = Math.floor(wz0 / step) * step; z <= wz1; z += step) { const sy = w2s(0, z)[1]; ctx.moveTo(0, sy); ctx.lineTo(W, sy); }
-  ctx.stroke();
-
-  // map bounds
-  const [bx, by] = w2s(-half, -half), [bx2, by2] = w2s(half, half);
-  ctx.save();
-  ctx.beginPath(); ctx.rect(bx, by, bx2 - bx, by2 - by); ctx.clip();
-  ctx.fillStyle = '#101a15'; ctx.fillRect(bx, by, bx2 - bx, by2 - by);
-  ctx.strokeStyle = '#18221c'; ctx.strokeRect(bx, by, bx2 - bx, by2 - by);
-  ctx.restore();
-  ctx.strokeStyle = '#3c5a45'; ctx.lineWidth = 2;
-  ctx.strokeRect(bx, by, bx2 - bx, by2 - by);
-
-  S._elev = null;
-  drawTerrain(k);
-  // blocks: roads/water first
+  ctx.clearRect(0, 0, W, H);
   const blocks = S.map.blocks;
-  for (let pass = 0; pass < 2; pass++) {
-    for (const b of blocks) {
-      const nonSolid = b.solid === false;
-      if ((pass === 0) !== nonSolid) continue;
-      const [ex0, ex1, ez0, ez1] = blockExtents(b);
-      if (ex1 < wx0 || ex0 > wx1 || ez1 < wz0 || ez0 > wz1) continue;
-      const [csx, csy] = w2s(b.x, b.z);
-      const w = Math.max(1, b.w * k), d = Math.max(1, b.d * k);
-      ctx.save();
-      ctx.translate(csx, csy);
-      ctx.rotate((b.rot || 0) * DEG);
-      ctx.fillStyle = colorOf(b);
-      ctx.fillRect(-w / 2, -d / 2, w, d);
-      if (b.kind === 'building' && k > 3) {
-        ctx.fillStyle = 'rgba(0,0,0,.18)';
-        const s = Math.min(6, d * .3);
-        ctx.fillRect(-w / 2, d / 2 - s, w, s);
-      }
-      ctx.restore();
-    }
-  }
 
   // spawns
-  const r = clamp(k * .55, 5, 11);
+  const r = clamp(S.view.k * .55, 5, 11);
   const spawns = [
     [S.map.itemSpawns, 'item'], [S.map.zombieSpawns, 'zombie'], [S.map.playerSpawns, 'player']
   ];
   const colors = { item: '#ffd166', zombie: '#e5384f', player: '#3ddc84' };
   for (const [arr, kind] of spawns) {
     for (const s of arr) {
-      const [sx, sy] = w2s(s.x, s.z);
+      const [sx, sy] = w2s(s.x, s.z, terrainHeightAt(s.x, s.z) + .1);
       if (sx < -20 || sy < -20 || sx > W + 20 || sy > H + 20) continue;
       ctx.beginPath();
       if (kind === 'zombie') { ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r, sy); ctx.closePath(); }
@@ -281,7 +411,7 @@ function draw() {
       ctx.fillStyle = kind === 'item' && s.item && S.items?.pickups?.[s.item] ? S.items.pickups[s.item].color : colors[kind];
       ctx.fill();
       ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.stroke();
-      if (k > 6) {
+      if (S.view.k > 6) {
         ctx.fillStyle = '#000'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(kind === 'player' ? 'P' : kind === 'zombie' ? 'Z' : 'I', sx, sy + .5);
       }
@@ -291,48 +421,64 @@ function draw() {
 
   // selection
   if (S.sel && S.selKind === 'block' && blocks.includes(S.sel)) {
-    const b = S.sel;
+    const b = S.sel, y = topY(b), y0 = b.y || 0;
     const corners = blockCorners(b);
     ctx.strokeStyle = '#7fd0ff'; ctx.lineWidth = 2;
     ctx.beginPath();
-    corners.forEach(([hx, hz], i) => { const [x, y] = w2s(hx, hz); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    corners.forEach(([hx, hz], i) => { const [x, yy] = w2s(hx, hz, y); i ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); });
     ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(127,208,255,.35)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const [hx, hz] of corners) {
+      const [x1, yy1] = w2s(hx, hz, y), [x2, yy2] = w2s(hx, hz, y0);
+      ctx.moveTo(x1, yy1); ctx.lineTo(x2, yy2);
+    }
+    ctx.stroke();
     if (S.tool === 'select') {
       ctx.fillStyle = '#7fd0ff';
-      for (const [hx, hz] of corners) { const [x, y] = w2s(hx, hz); ctx.fillRect(x - 4, y - 4, 8, 8); }
-      const [rx, rz] = rotHandle(b), [x, y] = w2s(rx, rz);
-      const [tx, tz] = rot2(0, -b.d / 2, b.rot || 0), [mx, my] = w2s(b.x + tx, b.z + tz);
+      for (const [hx, hz] of corners) { const [x, yy] = w2s(hx, hz, y); ctx.fillRect(x - 4, yy - 4, 8, 8); }
+      const [rx, rz] = rotHandle(b), [x, yy] = w2s(rx, rz, y);
+      const [tx, tz] = rot2(0, -b.d / 2, b.rot || 0), [mx, my] = w2s(b.x + tx, b.z + tz, y);
       ctx.strokeStyle = 'rgba(127,208,255,.6)'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(x, y); ctx.stroke();
-      ctx.beginPath(); ctx.arc(x, y, 5.5, 0, 6.2832); ctx.fill();
-      ctx.fillStyle = '#0f131a'; ctx.beginPath(); ctx.arc(x, y, 2, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(x, yy); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, yy, 5.5, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#0f131a'; ctx.beginPath(); ctx.arc(x, yy, 2, 0, 6.2832); ctx.fill();
     }
   }
 
   // create preview
   if (S.drag && S.drag.mode === 'create') {
-    const d = S.drag, x = Math.min(d.x0, d.x1), z = Math.min(d.z0, d.z1);
-    const [sx, sy] = w2s(x, z);
-    ctx.fillStyle = 'rgba(127,208,255,.28)';
-    ctx.fillRect(sx, sy, Math.abs(d.x1 - d.x0) * k, Math.abs(d.z1 - d.z0) * k);
-    ctx.strokeStyle = '#7fd0ff'; ctx.strokeRect(sx, sy, Math.abs(d.x1 - d.x0) * k, Math.abs(d.z1 - d.z0) * k);
+    const d = S.drag, x = Math.min(d.x0, d.x1), z = Math.min(d.z0, d.z1), w = Math.abs(d.x1 - d.x0), h = Math.abs(d.z1 - d.z0);
+    const pts = [[x, z], [x + w, z], [x + w, z + h], [x, z + h]].map(([px, pz]) => w2s(px, pz, .05));
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(127,208,255,.28)'; ctx.fill();
+    ctx.strokeStyle = '#7fd0ff'; ctx.stroke();
   }
   if (S.tool === 'block' && !S.drag && S.hover) {
-    const [sx, sy] = w2s(snap(S.hover[0]), snap(S.hover[1]));
-    ctx.strokeStyle = 'rgba(127,208,255,.5)'; ctx.strokeRect(sx, sy, 10 * k, 10 * k);
+    const x = snap(S.hover[0]) - 5, z = snap(S.hover[1]) - 5;
+    const pts = [[x, z], [x + 10, z], [x + 10, z + 10], [x, z + 10]].map(([px, pz]) => w2s(px, pz, .05));
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(127,208,255,.5)'; ctx.stroke();
   }
 
-  // axis labels
-  const elev = S._elev ? `   elevation ${S._elev[0].toFixed(0)}–${S._elev[1].toFixed(0)} m` : '';
+  // axis / status label
+  const t = S.map.terrain;
+  const elev = t ? `   elevation ${terrainExtent(t)[0].toFixed(0)}–${terrainExtent(t)[1].toFixed(0)} m` : '';
   ctx.fillStyle = '#4d5c72'; ctx.font = '11px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText(`N ↑   ${S.map.size} m   zoom ${k.toFixed(1)} px/m${elev}`, 110, 56);
+  ctx.fillText(`N ↑   ${S.map.size} m   zoom ${S.view.k.toFixed(1)} px/m${elev}`, 110, 56);
 }
+
 function handles(b) { return blockCorners(b); }
 function handleAt(sx, sy, b) {
-  const [rx, rz] = rotHandle(b), [x, y] = w2s(rx, rz);
-  if (Math.hypot(sx - x, sy - y) < 9) return { rot: true };
+  const y = topY(b);
+  const [rx, rz] = rotHandle(b), [x, yy] = w2s(rx, rz, y);
+  if (Math.hypot(sx - x, sy - yy) < 9) return { rot: true };
   for (const [hx, hz] of handles(b)) {
-    const [px, py] = w2s(hx, hz);
+    const [px, py] = w2s(hx, hz, y);
     if (Math.abs(sx - px) < 8 && Math.abs(sy - py) < 8) return { h: [hx, hz] };
   }
   return null;
@@ -361,14 +507,26 @@ function hitTest(wx, wz, sx, sy) {
 }
 
 /* ---------- interaction ---------- */
-let pan = null;
+let pan = null, orbit = null;
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   try { cv.setPointerCapture(e.pointerId); } catch {}
+  syncCamera();
   const [wx, wz] = s2w(e.offsetX, e.offsetY);
-  if (e.button === 1 || e.button === 2 || S.space) { pan = { sx: e.offsetX, sy: e.offsetY, vx: S.view.x, vy: S.view.y }; return; }
+  if (e.button === 1 || e.button === 2 || S.space) {
+    if (S.view.mode === 'free' && e.button === 2 && !e.shiftKey) {
+      orbit = { sx: e.offsetX, sy: e.offsetY, yaw: S.view.yaw, pitch: S.view.pitch };
+    } else {
+      pan = { sx: e.offsetX, sy: e.offsetY, tx: S.view.x, ty: S.view.y };
+    }
+    return;
+  }
   if (e.button !== 0) return;
-  const hit = hitTest(wx, wz, e.offsetX, e.offsetY);
+  const h2 = hitTest(wx, wz, e.offsetX, e.offsetY);
+  // in 3D prefer the block actually under the cursor; handles & spawns still win
+  const hit = S.view.mode === '2d' ? h2
+    : (h2 && h2.kind !== 'block') ? h2
+    : (blockAtRay(e.offsetX, e.offsetY) || null);
 
   if (S.tool === 'erase') {
     if (!hit) return;
@@ -416,16 +574,26 @@ cv.addEventListener('pointerdown', e => {
 });
 
 cv.addEventListener('pointermove', e => {
+  syncCamera();
   const [wx, wz] = s2w(e.offsetX, e.offsetY);
   S.hover = [wx, wz];
+  if (orbit) {
+    S.view.yaw = orbit.yaw - (e.offsetX - orbit.sx) * .3;
+    S.view.pitch = clamp(orbit.pitch + (e.offsetY - orbit.sy) * .3, 4, 90);
+    return;
+  }
   if (pan) {
-    S.view.x = pan.vx + (e.offsetX - pan.sx);
-    S.view.y = pan.vy + (e.offsetY - pan.sy);
+    const dx = e.offsetX - pan.sx, dy = e.offsetY - pan.sy;
+    const yaw = S.view.yaw * DEG, pitch = clamp(S.view.pitch, 4, 90) * DEG;
+    const a = dx / S.view.k, b = dy / (S.view.k * Math.max(Math.sin(pitch), .05));
+    S.view.x = pan.tx - (a * Math.cos(yaw) + b * Math.sin(yaw));
+    S.view.y = pan.ty - (-a * Math.sin(yaw) + b * Math.cos(yaw));
     return;
   }
   const d = S.drag;
   if (!d) {
-    cv.style.cursor = S.tool === 'select' ? (hitTest(wx, wz, e.offsetX, e.offsetY) ? 'move' : 'default') : S.tool === 'erase' ? 'not-allowed' : 'crosshair';
+    const over = hitTest(wx, wz, e.offsetX, e.offsetY) || (S.view.mode === '2d' ? null : blockAtRay(e.offsetX, e.offsetY));
+    cv.style.cursor = S.tool === 'select' ? (over ? 'move' : 'default') : S.tool === 'erase' ? 'not-allowed' : 'crosshair';
     return;
   }
   if (d.mode === 'create') { d.x1 = snap(wx); d.z1 = snap(wz); }
@@ -457,7 +625,7 @@ cv.addEventListener('pointermove', e => {
 });
 
 cv.addEventListener('pointerup', e => {
-  if (pan) { pan = null; return; }
+  if (pan || orbit) { pan = null; orbit = null; return; }
   const d = S.drag; S.drag = null;
   if (!d) return;
   if (d.mode === 'create') {
@@ -477,9 +645,12 @@ cv.addEventListener('pointerup', e => {
 });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
-  const k = clamp(S.view.k * (e.deltaY < 0 ? 1.14 : 1 / 1.14), .4, 120);
-  const wx = (e.offsetX - S.view.x) / S.view.k, wz = (e.offsetY - S.view.y) / S.view.k;
-  S.view.k = k; S.view.x = e.offsetX - wx * k; S.view.y = e.offsetY - wz * k;
+  syncCamera();
+  const [wx, wz] = s2w(e.offsetX, e.offsetY);
+  S.view.k = clamp(S.view.k * (e.deltaY < 0 ? 1.14 : 1 / 1.14), .4, 300);
+  syncCamera();
+  const [nx, nz] = s2w(e.offsetX, e.offsetY);
+  S.view.x += wx - nx; S.view.y += wz - nz;
 }, { passive: false });
 
 function clampInsideMap(o) {
@@ -506,12 +677,15 @@ addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey) return;
   const map = { v: 'select', b: 'block', p: 'player', z: 'zombie', i: 'item', x: 'erase' };
   if (map[k]) { S.tool = map[k]; syncTools(); }
+  if (k === '1') { setView('2d'); return; }
+  if (k === '2') { setView('iso'); return; }
+  if (k === '3') { setView('free'); return; }
   if (k === 'escape') { S.sel = null; S.selKind = null; renderInsp(); }
   if (k === 'r' && S.sel && S.selKind === 'block') {
     e.preventDefault(); snapshot();
     const step = e.shiftKey ? 90 : 15;
     S.sel.rot = r2((((S.sel.rot || 0) + step) % 360 + 360) % 360);
-    renderInsp(); 
+    renderInsp();
   }
 });
 addEventListener('keyup', e => { if (e.code === 'Space') { S.space = false; } });
