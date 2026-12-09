@@ -50,6 +50,18 @@ def cone(loc, r, depth, material, verts=8, rot=(0, 0, 0)):
     o = bpy.context.object
     o.data.materials.append(material); PARTS.append(o); return o
 
+def ico(loc, r, material, subdiv=2, scale=(1, 1, 1), rot=(0, 0, 0)):
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdiv, radius=r, location=loc, rotation=rot)
+    o = bpy.context.object
+    o.scale = scale
+    o.data.materials.append(material); PARTS.append(o); return o
+
+def torus(loc, major, minor, material, rot=(0, 0, 0), major_seg=12, minor_seg=4):
+    bpy.ops.mesh.primitive_torus_add(location=loc, rotation=rot, major_radius=major,
+                                     minor_radius=minor, major_segments=major_seg, minor_segments=minor_seg)
+    o = bpy.context.object
+    o.data.materials.append(material); PARTS.append(o); return o
+
 DARK = lambda: mat('gun_dark', '#23272d', 0.55, 0.45)
 METAL = lambda: mat('gun_metal', '#3d444d', 0.65, 0.4)
 LIGHT = lambda: mat('gun_light', '#59626d', 0.6, 0.4)
@@ -236,6 +248,111 @@ def rocket_proj(accent):
     box((0, -.26, .09), (.02, .16, .12), A)
     box((0, -.26, -.09), (.02, .16, .12), A)
 
+GLOW = lambda hexcol: mat('glow_' + hexcol.strip('#'), hexcol, 0.1, 0.25, emit=hexcol, strength=2.2)
+
+
+def extrude(profile, thick, material, loc=(0, 0, 0)):
+    """Extrude a closed 2D profile (x, z) along Y by `thick`."""
+    n = len(profile); h = thick / 2
+    v = [(x, -h, z) for x, z in profile] + [(x, h, z) for x, z in profile]
+    f = [tuple(range(n - 1, -1, -1)), tuple(range(n, 2 * n))]
+    for i in range(n):
+        j = (i + 1) % n
+        f.append((i, j, j + n, i + n))
+    me = bpy.data.meshes.new('ex'); me.from_pydata(v, [], f); me.update()
+    o = bpy.data.objects.new('ex', me)
+    bpy.context.collection.objects.link(o)
+    o.location = loc; o.data.materials.append(material); PARTS.append(o); return o
+
+
+def invulnerability():
+    """Round shield, emissive ward cross on both faces."""
+    S = mat('shield_body', '#2f7d55', 0.6, 0.35)
+    R = mat('shield_rim', '#c9d6cf', 0.7, 0.3)
+    G = GLOW('#7dff9e')
+    cyl((0, 0, 0), .165, .05, S, axis='Y', verts=12)           # disc
+    torus((0, 0, 0), .168, .018, R, rot=(math.pi / 2, 0, 0))   # rim
+    for sy in (-1, 1):
+        cyl((0, sy * .033, 0), .055, .022, G, axis='Y', verts=8)
+        box((0, sy * .045, .085), (.03, .016, .175), G)
+        box((0, sy * .045, 0), (.175, .016, .03), G)
+    box((0, 0, .175), (.05, .06, .045), R)                     # top mount
+
+
+def bullet_time():
+    """Stopwatch: dark case, glowing face, two hands."""
+    C = mat('clock_case', '#243447', 0.65, 0.4)
+    R = mat('clock_rim', '#8fe6ff', 0.7, 0.3)
+    F = mat('clock_face', '#0d2b3d', 0.1, 0.4, emit='#1d6f8c', strength=1.2)
+    H = GLOW('#7fe7ff')
+    cyl((0, 0, 0), .16, .055, C, axis='Y', verts=14)          # case
+    cyl((0, -.031, 0), .152, .012, R, axis='Y', verts=14)     # bezel
+    cyl((0, -.044, 0), .128, .008, F, axis='Y', verts=14)     # face
+    box((0, -.053, .06), (.016, .012, .12), H)                # minute hand
+    box((.045, -.055, 0), (.10, .012, .016), H)               # hour hand
+    cyl((0, -.058, 0), .018, .014, R, axis='Y', verts=8)      # pin
+    cyl((0, .005, .185), .022, .045, R, axis='X', verts=8)    # crown
+    for sx in (-1, 1):
+        box((sx * .07, .005, .20), (.05, .04, .025), C, (0, sx * .5, 0))
+
+
+def moon_gravity():
+    """Cratered moon with an orbit ring."""
+    M = mat('moon', '#cfcbd8', 0.05, 0.85)
+    D = mat('moon_dark', '#7c7692', 0.05, 0.9)
+    O = GLOW('#c8b6ff')
+    ico((0, 0, 0), .15, M, subdiv=2)
+    ico((.055, -.075, .075), .05, D, subdiv=1, scale=(1, 1, .45))
+    ico((-.065, -.06, -.015), .042, D, subdiv=1, scale=(1, 1, .45))
+    ico((.012, -.115, .012), .032, D, subdiv=1, scale=(1, 1, .45))
+    ico((-.045, .01, .105), .036, D, subdiv=1, scale=(1, 1, .45))
+    torus((0, 0, 0), .245, .011, O, rot=(.45, 0, .2))
+
+
+def wave_modifier():
+    """Alarm beacon: more zombies next wave."""
+    K = mat('alarm_base', '#2b2f36', 0.6, 0.45)
+    Y = mat('alarm_stripe', '#e8b13a', 0.3, 0.5, emit='#4a3205', strength=0.5)
+    R = GLOW('#ff6a3d')
+    cyl((0, 0, -.14), .14, .06, K, axis='Z', verts=10)        # base
+    cyl((0, 0, -.06), .095, .12, K, axis='Z', verts=10)       # column
+    cyl((0, 0, -.09), .10, .035, Y, axis='Z', verts=10)       # stripe
+    ico((0, 0, .05), .095, R, subdiv=2, scale=(1, 1, .95))    # lamp
+    cyl((0, 0, .135), .035, .035, K, axis='Z', verts=8)       # cap
+    for a in range(4):
+        ang = a * math.pi / 2 + math.pi / 4
+        box((math.sin(ang) * .125, math.cos(ang) * .125, .02),
+            (.03, .05, .16), K, (0, 0, ang))
+
+
+def speed_upgrade():
+    """Lightning bolt."""
+    G = GLOW('#7fe7ff')
+    extrude([(.03, .20), (-.075, -.01), (-.005, -.01), (-.03, -.20),
+             (.085, .045), (.015, .045)], .07, G)
+
+
+def health_upgrade():
+    """Heart."""
+    G = mat('heart', '#2fa35c', 0.1, 0.45, emit='#1f7a3f', strength=1.0)
+    cyl((-.055, 0, .04), .085, .10, G, axis='Y', verts=10)
+    cyl((.055, 0, .04), .085, .10, G, axis='Y', verts=10)
+    cone((0, 0, -.075), .17, .20, G, verts=4, rot=(math.pi, 0, math.pi / 4))
+
+
+def drop_upgrade():
+    """Loot chest."""
+    W = mat('chest_wood', '#6d4a2e', 0.05, 0.8)
+    B = mat('chest_brass', '#c9a227', 0.8, 0.35)
+    cyl((0, 0, .02), .105, .30, W, axis='X', verts=8)         # domed lid
+    box((0, 0, -.045), (.30, .19, .11), W)                    # body
+    box((0, 0, -.02), (.325, .215, .028), B)                   # girth band
+    for sx in (-1, 1):
+        box((sx * .09, 0, .02), (.028, .23, .13), B)          # lid straps
+    box((0, -.098, -.045), (.055, .022, .05), B)              # lock
+    box((0, .098, -.045), (.055, .022, .05), B)
+
+
 WEAPONS = {
     'pistol': (pistol, '#c0c0c0'),
     'smg': (smg, '#7fd6ff'),
@@ -247,7 +364,11 @@ WEAPONS = {
 for name, (fn, accent) in WEAPONS.items():
     clear(); fn(accent); finish(name)
 clear(); rocket_proj('#ff7a3d'); finish('rocket_proj')
-for name, fn in {'medkit': medkit, 'ammo_box': ammo_box, 'double_damage': double_damage, 'nuke': nuke}.items():
+PICKUPS = {'medkit': medkit, 'ammo_box': ammo_box, 'double_damage': double_damage, 'nuke': nuke,
+           'invulnerability': invulnerability, 'bullet_time': bullet_time, 'moon_gravity': moon_gravity,
+           'wave_modifier': wave_modifier, 'speed_upgrade': speed_upgrade,
+           'health_upgrade': health_upgrade, 'drop_upgrade': drop_upgrade}
+for name, fn in PICKUPS.items():
     clear(); fn(); finish(name)
 
 # lay everything out for a preview render
@@ -257,6 +378,6 @@ for f in sorted(os.listdir(OUT)):
     if not f.endswith('.glb'): continue
     bpy.ops.import_scene.gltf(filepath=os.path.join(OUT, f))
     o = bpy.context.object
-    o.location = (xs, 0, .6 if f.split('.')[0] in ('medkit', 'ammo_box', 'double_damage', 'nuke') else 0)
+    o.location = (xs, 0, .6 if f.split('.')[0] in PICKUPS else 0)
     xs += 1.1
 print('DONE')

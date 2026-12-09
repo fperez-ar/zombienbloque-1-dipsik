@@ -38,7 +38,7 @@ addEventListener('resize', () => {
 const lambert = c => new THREE.MeshLambertMaterial({ color: c });
 
 // ---------- low-poly models ----------
-const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket', 'rocket_proj', 'medkit', 'ammo_box', 'double_damage', 'invulnerability', 'bullet_time', 'moon_gravity', 'wave_modifier', 'nuke'];
+const ASSETS = ['pistol', 'smg', 'shotgun', 'rifle', 'sniper', 'rocket', 'rocket_proj', 'medkit', 'ammo_box', 'double_damage', 'invulnerability', 'bullet_time', 'moon_gravity', 'wave_modifier', 'speed_upgrade', 'health_upgrade', 'drop_upgrade', 'nuke'];
 const assets = {};
 const matCache = new Map();
 function gameMat(src) {

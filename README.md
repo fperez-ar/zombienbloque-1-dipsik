@@ -193,7 +193,10 @@ Rockets only damage enemies. `rocket` is the built-in example.
 ## Models
 
 Each weapon and pickup is a low-poly GLB in `public/models/`: pistol, smg,
-shotgun, rifle, sniper, rocket, medkit, ammo_box, double_damage, nuke. The
+shotgun, rifle, sniper, rocket, medkit, ammo_box, double_damage, nuke,
+invulnerability (shield), bullet_time (stopwatch), moon_gravity (cratered moon),
+wave_modifier (alarm beacon), speed_upgrade (lightning bolt), health_upgrade
+(heart), drop_upgrade (loot chest). The
 flying rocket uses `rocket_proj.glb`. They are built by
 `tools/make_models.py`, a Blender script (barrel points +Y in Blender = -Z in
 the game, origin at model center, 12-352 tris each). Run it inside Blender to
