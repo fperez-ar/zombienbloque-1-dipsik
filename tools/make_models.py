@@ -3,7 +3,7 @@
 import bpy, math, os
 from mathutils import Euler, Matrix
 
-OUT = "/Users/federico.perez/code/lab/zumbi-blocks-claude/public/models"
+OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'public', 'models')
 os.makedirs(OUT, exist_ok=True)
 
 def srgb(h):
