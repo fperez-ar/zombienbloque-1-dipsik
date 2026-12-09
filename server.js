@@ -755,8 +755,9 @@ function spawnPoint() {
   if (list.length) return list[spawnCursor++ % list.length];
   return { x: 0, z: 0 };
 }
-const PERKS = new Set(['tank', 'glass', 'sniper', 'hopper', 'rapid', 'backfire']);
-const perkHpMul = perk => perk === 'tank' ? 1.2 : perk === 'glass' ? 0.8 : 1;
+const PERKS = new Set(['tank', 'glass', 'cannon', 'sniper', 'hopper', 'rapid', 'backfire']);
+const perkHpMul = perk => perk === 'tank' ? 1.2 : perk === 'glass' ? 0.8 : perk === 'cannon' ? 0.6 : 1;
+const perkDmgMul = perk => perk === 'sniper' ? 1.25 : perk === 'cannon' ? 1.2 : 1;
 function resetPlayer(p, full) {
   p.alive = true;
   if (full) {
@@ -952,7 +953,7 @@ function shoot(p, m) {
   const yaw = num(m.yaw, p.yaw), pitch = Math.max(-1.55, Math.min(1.55, num(m.pitch, p.pitch)));
   const o = [p.pos[0], p.pos[1] + 1.6, p.pos[2]];
   const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
-  const mult = (now < gfx.dmgUntil ? gfx.dmgMult : 1) * (p.perk === 'sniper' ? 1.25 : 1);
+  const mult = (now < gfx.dmgUntil ? gfx.dmgMult : 1) * perkDmgMul(p.perk);
   if (w.melee) {
     // Swing in a cone in front of the player: damage, shove and stun every zombie inside it.
     const reach = num(w.range, 2.8), cosArc = Math.cos(num(w.arc, 110) * Math.PI / 360);

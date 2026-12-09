@@ -17,7 +17,8 @@ let roster = [];
 
 const PERKS = [
   { id: 'tank', name: 'Tank', desc: '-20% speed, +20% health' },
-  { id: 'glass', name: 'Glass cannon', desc: '-20% health, +20% speed' },
+  { id: 'glass', name: 'Speedy Gonzalez', desc: '-20% health, +20% speed' },
+  { id: 'cannon', name: 'Glass cannon', desc: '-40% health, +20% damage' },
   { id: 'sniper', name: 'Scope lock', desc: 'FOV fixed at 60, +25% damage' },
   { id: 'hopper', name: 'Hopper', desc: 'Cannot sprint, +50% jump' },
   { id: 'rapid', name: 'Trigger happy', desc: '+50% fire rate, only pistol + last picked weapon' },
