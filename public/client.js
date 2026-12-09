@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILDING_MODELS } from './buildings.js';
+import { STEP_UP, MIN_STOREY, WALK_IN } from './metrics.js';
 
 const $ = id => document.getElementById(id);
 let ws, myId = null, items = null, arena = 30, joined = false, mapName = '', spawnPos = { x: 0, z: 0 };
@@ -895,7 +896,6 @@ function updateLock(dt, aiming) {
 // ---------- player physics ----------
 const pos = { x: 0, y: 0, z: 0 };
 let vy = 0;
-const STEP_UP = .55;   // max step / ramp rise the player climbs without jumping
 function stairTop(b, x, z) {
   const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
   const wx = x - b.x, wz = z - b.z;
@@ -931,8 +931,6 @@ fetch('/buildings.enter.json')
   .then(r => r.json())
   .then(j => { for (const id in j) ENTER.set(id, j[id]); if (obstacles.length) buildWorld(obstacles); })
   .catch(() => {});
-const MIN_STOREY = 2.3;      // shortest interior storey that still fits the player
-const WALK_IN = 1.7;         // an opening must be this tall (world units) to walk through
 const egCache = new WeakMap();
 // Per block: wall boxes [x0,x1,z0,z1,y0,y1] split around the doors, plus the
 // generated interior - floor slabs [x0,x1,z0,z1,y] and stair ramps, local units.
