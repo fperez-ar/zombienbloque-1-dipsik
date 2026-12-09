@@ -1188,6 +1188,7 @@ $('s-fov').oninput = e => { settings.fov = +e.target.value; $('s-fovv').textCont
 $('s-fog').oninput = e => { settings.fog = +e.target.value; $('s-fogv').textContent = settings.fog; applySettings(); saveSettings(); };
 $('s-labels').onchange = e => { settings.labels = e.target.checked; applySettings(); saveSettings(); };
 $('s-lefthand').onchange = e => { settings.leftHand = e.target.checked; applySettings(); saveSettings(); };
+$('s-touch').onchange = e => { settings.touch = e.target.checked; applySettings(); saveSettings(); };
 $('s-cross').onchange = e => { settings.crosshair = e.target.value; applySettings(); saveSettings(); };
 $('s-sens').oninput = e => { settings.sensitivity = +e.target.value; $('s-sensv').textContent = settings.sensitivity.toFixed(2); saveSettings(); };
 $('s-adsens').oninput = e => { settings.adsSensitivity = +e.target.value; $('s-adsensv').textContent = settings.adsSensitivity.toFixed(2); saveSettings(); };
