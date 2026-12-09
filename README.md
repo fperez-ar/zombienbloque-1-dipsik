@@ -31,7 +31,7 @@ Tools (left side, keys in brackets):
   position/size snapping.
 - Block [B] — drag a rectangle to add a building. Set kind (building, wall,
   road, water), height and building model in the inspector. The model dropdown
-  offers Block (plain box) and five low-poly buildings (see **Models**).
+  offers Block (plain box) and fifteen low-poly buildings (see **Models**).
 - Player [P], Zombie [Z], Item [I] — click to place a spawn point. Item spawns
   get an item name and a respawn time.
 - Erase [X] — click to delete.
@@ -210,10 +210,20 @@ Building models live in `public/models/buildings/` and are built by
 | id | model |
 | --- | --- |
 | `house_a` | Building A — gable house |
+| `house_a_brick` | Building A2 — brick house with side extension |
+| `house_a_timber` | Building A3 — timber-frame cottage |
 | `house_b` | Building B — two-storey cottage |
+| `house_b_attic` | Building B2 — mansard cottage with dormers |
+| `house_b_porch` | Building B3 — porch cottage |
 | `apartment` | Building C — apartment block |
+| `apartment_slab` | Building C2 — concrete slab block with balconies |
+| `apartment_balcony` | Building C3 — stucco block with projecting balconies |
 | `office` | Building D — office tower |
+| `office_glass` | Building D2 — glass tower with setbacks |
+| `office_brick` | Building D3 — brick mid-rise with water tank |
 | `store` | Building E — corner store |
+| `store_cafe` | Building E2 — cafe with striped awning |
+| `store_auto` | Building E3 — auto shop with pumps |
 
 Each model is normalized to a 1×1 footprint, base `z = 0`, height `z = 1`, front
 along Blender `-Y`. The game scales it by the block `w × h × d`. Select a model

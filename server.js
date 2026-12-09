@@ -55,7 +55,12 @@ fs.watch(ITEMS_DIR, { persistent: false }, () => {
 /* ---------------- maps ---------------- */
 const KIND_DEFAULT_H = { building: 8, road: 0.06, wall: 4, water: 0.05 };
 /* keep in sync with public/buildings.js */
-const BUILDING_MODELS = new Set(['house_a', 'house_b', 'apartment', 'office', 'store']);
+const BUILDING_MODELS = new Set([
+  'house_a', 'house_b', 'apartment', 'office', 'store',
+  'house_a_brick', 'house_a_timber', 'house_b_attic', 'house_b_porch',
+  'apartment_slab', 'apartment_balcony', 'office_glass', 'office_brick',
+  'store_cafe', 'store_auto'
+]);
 
 function num(v, d = 0) { return Number.isFinite(+v) ? +v : d; }
 const waveModText = m => {
