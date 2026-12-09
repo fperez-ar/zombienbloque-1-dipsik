@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>Block Zombies LAN</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; color: #fff; user-select: none; }
-  canvas { display: block; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; color: #fff; user-select: none; overscroll-behavior: none; -webkit-user-select: none; }
+  canvas { display: block; touch-action: none; }
   #menu { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; background: rgba(10,14,22,.92); z-index: 10; text-align: center; }
   #menu input, #menu button { font-size: 18px; padding: 10px 16px; border-radius: 6px; border: 0; }
   #menu button { background: #3ddc84; font-weight: 700; cursor: pointer; }
