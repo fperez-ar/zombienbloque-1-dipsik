@@ -416,26 +416,54 @@ function updateScoreboard() {
 const gunMesh = new THREE.Group();
 camera.add(gunMesh);
 let shownWeapon = '', recoil = 0;
+// Barrel tip in the model's own space: average of the forward-most (min z) vertices, since gun GLBs point the barrel at -Z.
+function modelMuzzle(m) {
+  m.updateMatrixWorld(true);
+  const v = new THREE.Vector3(), pts = [];
+  let bz = Infinity;
+  m.traverse(o => {
+    const a = o.isMesh && o.geometry?.attributes?.position;
+    if (!a) return;
+    for (let i = 0; i < a.count; i++) {
+      v.fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld);
+      if (v.z < bz - 1e-3) { bz = v.z; pts.length = 0; pts.push(v.clone()); }
+      else if (v.z <= bz + 1e-3) pts.push(v.clone());
+    }
+  });
+  if (!Number.isFinite(bz)) return new THREE.Vector3(0, 0, -.3);
+  const out = pts.reduce((s, p) => s.add(p), new THREE.Vector3()).multiplyScalar(1 / pts.length);
+  out.z = bz;
+  return out;
+}
+// Live world-space muzzle (follows ADS shift, left-hand mirror, recoil animation).
+function muzzleWorld() {
+  gunMesh.updateWorldMatrix(true, false);
+  return gunMesh.localToWorld((gunMesh.userData.muzzle || new THREE.Vector3(0, -.15, -.6)).clone());
+}
 function updateViewmodel() {
   if (shownWeapon === me.cur || !items) return;
   shownWeapon = me.cur;
   const w = items.weapons[me.cur]; if (!w) return;
   gunMesh.clear();
   const m = weaponProp(me.cur, .8);
+  const muzzle = modelMuzzle(m);
   const b = new THREE.Box3().setFromObject(m);
   m.position.x = .26 - (b.min.x + b.max.x) / 2;
   m.position.y = -.18 - (b.min.y + b.max.y) / 2;
   m.position.z = -.40 - b.max.z;
   gunMesh.add(m);
+  gunMesh.userData.muzzle = muzzle.add(m.position);
 }
 function heldGun(name) {
   const g = new THREE.Group();
   const m = weaponProp(name, .62);
+  const muzzle = modelMuzzle(m);
   const b = new THREE.Box3().setFromObject(m);
   m.position.x = -.2 - (b.min.x + b.max.x) / 2;
   m.position.z = .20 - b.max.z;
   g.position.set(.2, 1.05, -.45);
   g.add(m);
+  g.userData.muzzle = muzzle.add(m.position);
   return g;
 }
 function refreshModels() {
@@ -832,7 +860,13 @@ function onMessage(m) {
     case 'fx': {
       const w = items.weapons[m.w];
       const mine = m.id === myId;
-      const from = mine ? camera.localToWorld(new THREE.Vector3(settings.leftHand ? -.25 : .25, -.2, -.7)) : new THREE.Vector3(...m.from);
+      let from;
+      if (mine) from = muzzleWorld();
+      else {
+        const e = players.get(m.id);
+        if (e?.gun?.userData.muzzle) { e.gun.updateWorldMatrix(true, false); from = e.gun.localToWorld(e.gun.userData.muzzle.clone()); }
+        else from = new THREE.Vector3(...m.from);
+      }
       for (const to of m.to || []) addTracer(from, new THREE.Vector3(...to));
       beep(w?.pitch ?? 250, .09, 'square', mine ? .07 : .025);
       break;
