@@ -132,7 +132,7 @@ function pickupProp(item) {
   if (items.weapons?.[item]) m.rotation.y = Math.PI / 2;
   return m;
 }
-const assetsReady = Promise.all(ASSETS.map(n => new GLTFLoader().loadAsync(`/models/${n}.glb`)
+Promise.all(ASSETS.map(n => new GLTFLoader().loadAsync(`/models/${n}.glb`)
   .then(g => { assets[n] = prep(g.scene); })
   .catch(() => {}))).then(refreshModels);
 const buildingAssets = {};
@@ -379,7 +379,7 @@ function onSnap(m) {
   if (m.g) Object.assign(gfx, m.g);
   const seen = new Set();
   roster = [];
-  for (const [id, name, x, y, z, yaw, pitch, alive, cur, score, kills] of m.p) {
+  for (const [id, name, x, y, z, yaw, , alive, cur, score, kills] of m.p) {
     seen.add(id); roster.push({ id, name, score, kills, alive });
     if (id === myId) continue;
     let e = players.get(id);
@@ -1452,5 +1452,5 @@ $('play').addEventListener('click', join);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 addEventListener('gamepadconnected', e => { $('status').textContent = `Gamepad detected: ${e.gamepad.id}`; });
 requestAnimationFrame(frame);
-/* debug hook (opt-in via ?debug) */
-if (location.search.includes('debug')) window.__game = { get obstacles() { return obstacles; }, set obstacles(v) { obstacles = v; }, worldGroup, buildWorld, collide, pos, arena: () => arena, gunMesh, assets, pickupProp, heldGun, pickups, players, rockets, camera, scene, me, updateViewmodel, renderer, terrainHeight, get terrain() { return terrain; } };
+/* debug hook (opt-in via ?debug); the e2e suite reads it */
+if (location.search.includes('debug')) window.__game = { get obstacles() { return obstacles; }, set obstacles(v) { obstacles = v; }, worldGroup, buildWorld, collide, pos, arena: () => arena, gunMesh, assets, pickupProp, heldGun, pickups, players, zombies, rockets, barricades, camera, scene, me, wave, get joined() { return joined; }, get mapName() { return mapName; }, get yaw() { return yaw; }, get pitch() { return pitch; }, updateViewmodel, renderer, terrainHeight, get terrain() { return terrain; } };

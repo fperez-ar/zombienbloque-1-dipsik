@@ -76,4 +76,4 @@ async function buildAccurateBuildings({ lat, lon, size, xml }) {
   }
 }
 
-module.exports = { buildAccurateBuildings, blenderPath, bboxOf };
+module.exports = { buildAccurateBuildings };

@@ -554,4 +554,4 @@ async function geocode(q) {
   return JSON.parse(await request(url));
 }
 
-module.exports = { fetchOsmData, fetchOsmMap, geocode, osmToMap, osmToMapFromJson, osmToXml, bboxOf, projector };
+module.exports = { fetchOsmData, fetchOsmMap, geocode, osmToMap, osmToMapFromJson, osmToXml };

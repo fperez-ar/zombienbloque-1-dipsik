@@ -288,9 +288,9 @@ per block in the inspector; **Block (default)** keeps the plain box. A selected
 building block also gets a **Default dimensions** button that resets `w × d × h`
 to the model's intended size from the `dims` entry in `public/buildings.js`
 (plain blocks fall back to 10 × 10 × 8). The authored heights keep every
-interior storey at or above `MIN_STOREY`, so floors stay walkable. Ids are
-whitelisted in `server.js` and listed in `public/buildings.js` (keep the three in
-sync). Models missing at load time fall back to the box.
+interior storey at or above `MIN_STOREY`, so floors stay walkable. The id list
+lives in `public/buildings.js`; `server.js` imports it, so there is one table to
+edit. Models missing at load time fall back to the box.
 
 `stairs` is the only model with physics: the client treats its footprint as a
 ramp, so players walk up from the low (`+Z` local) edge and can stand on the
@@ -349,6 +349,33 @@ default 0); collision, bullets and rendering all use the rotated footprint.
 - `GET /api/osm?lat=&lon=&size=&name=`
 - `POST /api/osm-raw` with `{ "elements": [...] }` (Overpass JSON)
 - `GET /api/geocode?q=`
+
+## Tests
+
+    npm test              # unit + API + game-loop tests (node:test, ~0.5 s)
+    npm run test:coverage # same run under c8, fails under the thresholds
+    npm run test:e2e      # headless Chromium smoke test of game and editor
+    npm run test:all      # both suites
+
+`npm test` covers the zombie state machine, terrain sampling, the OSM importer,
+the items/building data files, every HTTP route, static file serving and a live
+WebSocket session (join, wave start, spawning, movement, shooting, barricades,
+pickups, death, restart). It uses `node:test` only and a temporary data dir
+(`test/helpers/data-dir.js`), so the checked-in `maps/`, `items/` and
+`config.json` are never touched.
+
+`npm run test:e2e` needs `npx playwright install chromium` once. It boots the
+real server, joins a match in Chromium, checks that the HUD appears, that `W`
+moves the player, that wave zombies spawn and close in, and that the editor
+loads a map. Any console error or page exception fails the run.
+
+Coverage is measured for the server modules (`server.js`, `osm.js`,
+`terrain.js`, `blosm.js`, `src/`, `public/metrics.js`, `public/buildings.js`).
+`public/client.js` and `public/editor.js` run in the browser and are covered by
+the e2e run instead. Current totals: ~75% statements, ~67% branches; the
+thresholds sit just under that (70/70/75/65) so a real regression fails the run.
+`blosm.js` and the network half of `terrain.js` need Blender or Overpass, so
+their coverage stays low by design.
 
 ## Controls in game
 

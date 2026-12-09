@@ -28,11 +28,11 @@ const MAX_ZOMBIES = 30;
 const PUBLIC = path.join(__dirname, 'public');
 const THREE_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 const THREE_EXAMPLES = path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm');
-const MODELS_DIR = path.join(__dirname, 'public', 'models');
-const ITEMS_DIR = path.join(__dirname, 'items');
 const ITEM_CATEGORIES = ['drops', 'weapons', 'pickups', 'zombies'];
-const MAPS_DIR = path.join(__dirname, 'maps');
-const CONFIG_PATH = path.join(__dirname, 'config.json');
+// Data dirs are overridable so tests can run against fixtures instead of the repo.
+const ITEMS_DIR = path.resolve(process.env.ITEMS_DIR || path.join(__dirname, 'items'));
+const MAPS_DIR = path.resolve(process.env.MAPS_DIR || path.join(__dirname, 'maps'));
+const CONFIG_PATH = path.resolve(process.env.CONFIG_PATH || path.join(__dirname, 'config.json'));
 fs.mkdirSync(MAPS_DIR, { recursive: true });
 
 function loadItems() {
@@ -63,13 +63,9 @@ fs.watch(ITEMS_DIR, { persistent: false }, () => {
 
 /* ---------------- maps ---------------- */
 const KIND_DEFAULT_H = { building: 8, road: 0.06, wall: 4, water: 0.05 };
-/* keep in sync with public/buildings.js */
-const BUILDING_MODELS = new Set([
-  'house_a', 'house_b', 'apartment', 'office', 'store',
-  'house_a_brick', 'house_a_timber', 'house_b_attic', 'house_b_porch',
-  'apartment_slab', 'apartment_balcony', 'office_glass', 'office_brick',
-  'store_cafe', 'store_auto', 'stairs', 'house_a_open'
-]);
+/* One catalog for the editor and the server whitelist: public/buildings.js. */
+const { BUILDING_MODELS: BUILDING_CATALOG } = require('./public/buildings.js');
+const BUILDING_MODELS = new Set(BUILDING_CATALOG.map(m => m.id));
 /* Enterable models: shell collision instead of the full box. Geometry comes from
    public/buildings.enter.json (tools/make_buildings.py) - the same file the
    client reads. Front of the model is local +Z; boxes are built in world units.
@@ -509,7 +505,6 @@ function blockedAt(x, z, y, r) {
     const [lx, lz] = toLocal(b, x, z);
     if (b.model === 'stairs') {
       // the ramp itself is walkable; only its too-high part is a wall
-      const cx = Math.max(-b.w / 2, Math.min(lx, b.w / 2));
       const cz = Math.max(-b.d / 2, Math.min(lz, b.d / 2));
       if (base + b.h * (0.5 - cz / b.d) <= lim) continue;
     }
@@ -1257,7 +1252,7 @@ function tick() {
     send(p, { t: 'me', hp: Math.round(p.hp / p.maxHp * 100), maxHp: Math.round(p.maxHp), up: p.up, alive: p.alive, weapons: order, ammo: p.ammo, cur: p.cur });
   }
 }
-setInterval(tick, 1000 / TICK);
+let tickTimer = null;
 
 wss.on('connection', ws => {
   let p = null;
@@ -1285,10 +1280,51 @@ wss.on('connection', ws => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  const proto = useTLS ? 'https' : 'http';
-  console.log(`Block Zombies running (${proto.toUpperCase()}). Share one of these with your LAN:`);
-  for (const list of Object.values(os.networkInterfaces()))
-    for (const i of list) if (i.family === 'IPv4' && !i.internal) console.log(`  ${proto}://${i.address}:${PORT}`);
-  console.log(`  Game: …/  Map editor: …/editor  Active map: ${activeId}`);
-});
+function start(port = PORT, host = '0.0.0.0') {
+  if (tickTimer) return Promise.resolve(server.address().port);
+  tickTimer = setInterval(tick, 1000 / TICK);
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      const proto = useTLS ? 'https' : 'http';
+      log('info', `Block Zombies running (${proto.toUpperCase()}). Share one of these with your LAN:`);
+      for (const list of Object.values(os.networkInterfaces()))
+        for (const i of list) if (i.family === 'IPv4' && !i.internal) log('info', `  ${proto}://${i.address}:${server.address().port}`);
+      log('info', `  Game: …/  Map editor: …/editor  Active map: ${activeId}`);
+      resolve(server.address().port);
+    });
+  });
+}
+
+function stop() {
+  clearInterval(tickTimer);
+  tickTimer = null;
+  for (const c of wss.clients) c.terminate();
+  return new Promise(resolve => {
+    wss.close(() => {
+      if (!server.listening) return resolve();
+      server.close(() => resolve());
+    });
+  });
+}
+
+if (require.main === module) start();
+
+/* Exports exist for tests: `start(0)` gives an ephemeral port, `stop()` closes
+   it, and the game state is exposed so a test can drive one tick at a time. */
+module.exports = {
+  start, stop, tick, server, wss, handler, api,
+  get map() { return map; },
+  get activeId() { return activeId; },
+  get arena() { return arena; },
+  get items() { return items; },
+  players, zombies, pickups, rockets, barricades, obstacles, game, gfx,
+  spawnZombie, startWave, endWave, resetGame, shoot, killZombie, hurt,
+  resetPlayer, newPlayer, applyPickup, applyPowerup, placeBarricade,
+  damageBarricade, dropBarricade, clearBarricades, rollDrop,
+  pickType, spawnPoint, zombieSpawnPos, spawnMapItems, stepRockets, explodeRocket,
+  sanitizeMap, sanitizeBlock, sanitizeTerrain, readMap, saveMap, listMaps,
+  setActive, applyMapFile, enterParts, blockRay, blockedAt, walkGround, pushOut,
+  heightAt, BUILDING_MODELS
+};

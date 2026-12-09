@@ -91,13 +91,6 @@ async function elevation(lat, lon) {
   return sampleTile(tile, lat, lon);
 }
 
-function bboxOf({ lat, lon, size }) {
-  const half = size / 2;
-  const dLat = half / M_PER_DEG_LAT;
-  const dLon = half / (M_PER_DEG_LAT * Math.cos(lat * Math.PI / 180));
-  return { s: lat - dLat, w: lon - dLon, n: lat + dLat, e: lon + dLon };
-}
-
 async function buildTerrain({ lat, lon, size, cols = GRID, rows = GRID }) {
   const half = size / 2;
   const mLon = M_PER_DEG_LAT * Math.cos(lat * Math.PI / 180);
@@ -135,4 +128,4 @@ function heightAt(t, x, z, size) {
          (h(j1, i0) * (1 - fu) + h(j1, i1) * fu) * fv;
 }
 
-module.exports = { buildTerrain, heightAt, elevation, bboxOf, tileName, GRID };
+module.exports = { buildTerrain, heightAt };
