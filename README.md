@@ -193,10 +193,19 @@ an enemy, and damages every zombie inside `radius` with linear falloff. Fields:
 | `radius` | blast radius, meters |
 | `rate` | shots per second (low firing cadence) |
 | `projectileLife` | optional lifetime cap, seconds (default 8) |
+| `homing` | optional; when `true`, the missile locks onto a target and arcs toward it |
+| `projectileGravity` | vertical pull for a locked missile, m/s² (default 4.5) |
 | `startAmmo`, `maxAmmo` | ammo carried and ammo cap |
 
 Rockets damage enemies and barricades. `rocket` is the built-in example.
 
+A homing weapon locks when the player holds aim down sights and keeps an enemy
+inside the crosshair for .3 s. The crosshair trembles yellow while the lock
+builds and turns green when the lock is complete. The lock drops when aim down
+sights is released, or when the enemy leaves the crosshair before the lock
+completes. A complete lock is kept while aim down sights stays held; the missile
+then flies a parabolic arc toward the lock target. `homing` is the built-in
+example: slow missile, small blast radius, low ammo.
 
 ### Placeable weapons
 

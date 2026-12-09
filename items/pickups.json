@@ -91,6 +91,13 @@
     "type": "weapon",
     "weapon": "sniper"
   },
+  "homing": {
+    "ammo": 2,
+    "color": "#9dff5b",
+    "label": "Homing missile launcher",
+    "type": "weapon",
+    "weapon": "homing"
+  },
   "barricade": {
     "ammo": 2,
     "color": "#b07a3f",

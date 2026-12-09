@@ -61,6 +61,11 @@
       "weight": 2
     },
     {
+      "item": "homing",
+      "minWave": 3,
+      "weight": 5
+    },
+    {
       "item": "barricade",
       "minWave": 1,
       "weight": 10

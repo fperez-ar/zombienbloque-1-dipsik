@@ -688,6 +688,48 @@ function aimAssist(dt) {
   pitch = Math.max(-1.5, Math.min(1.5, pitch + dpitch * k));
 }
 
+// ---------- homing missile lock ----------
+const LOCK_TIME = .3, LOCK_CONE = .055;
+const missileLock = { id: null, t: 0, on: false };
+const lockProbe = new THREE.Vector3();
+function lockCandidate() {
+  let best = null, bd = LOCK_CONE;
+  for (const [id, e] of zombies) {
+    lockProbe.copy(e.mesh.position);
+    lockProbe.y += e.fly ? .1 : .9 * e.mesh.scale.y;
+    lockProbe.project(camera);
+    if (lockProbe.z < -1 || lockProbe.z > 1) continue;
+    const d = Math.hypot(lockProbe.x, lockProbe.y);
+    if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
+function paintLock(locking, locked) {
+  const c = $('cross');
+  c.classList.toggle('locking', locking);
+  c.classList.toggle('locked', locked);
+}
+function releaseLock() {
+  missileLock.id = null; missileLock.t = 0; missileLock.on = false;
+  paintLock(false, false);
+}
+function updateLock(dt, aiming) {
+  const w = items?.weapons?.[me.cur];
+  if (!aiming || !w?.homing) { releaseLock(); return; }
+  if (missileLock.on) {
+    // lock is kept while ADS is held; it only drops when the target is gone
+    if (zombies.has(missileLock.id)) paintLock(false, true); else releaseLock();
+    return;
+  }
+  const cand = lockCandidate();
+  if (cand == null || cand !== missileLock.id) { missileLock.id = cand; missileLock.t = 0; }
+  if (missileLock.id != null) {
+    missileLock.t += dt;
+    if (missileLock.t >= LOCK_TIME) missileLock.on = true;
+  }
+  paintLock(missileLock.id != null && !missileLock.on, missileLock.on);
+}
+
 // ---------- player physics ----------
 const pos = { x: 0, y: 0, z: 0 };
 let vy = 0;
@@ -717,7 +759,7 @@ function collide(r) {
   pos.z = Math.max(-arena + .4, Math.min(arena - .4, pos.z));
 }
 
-function tryShoot(edge) {
+function tryShoot(edge, yawOffset = 0) {
   const w = items.weapons[me.cur];
   if (!w || !me.alive) return;
   const now = performance.now();
@@ -725,7 +767,9 @@ function tryShoot(edge) {
   if (!w.infinite && (me.ammo[me.cur] || 0) <= 0) { if (edge) beep(90, .05, 'square', .04); return; }
   lastShot = now;
   if (!w.infinite) me.ammo[me.cur]--;
-  ws.send(JSON.stringify({ t: 'shoot', yaw, pitch }));
+  const msg = { t: 'shoot', yaw: yaw + yawOffset, pitch };
+  if (w.homing && missileLock.on && missileLock.id != null) msg.target = missileLock.id;
+  ws.send(JSON.stringify(msg));
   recoil = Math.min(.15, .04 + w.damage * w.pellets * .0003);
   rumble(.3, .5, 60);
 }
@@ -755,6 +799,7 @@ function frame(now) {
   let padFire = false;
   const padAim = !!gp && (gp.buttons[padmap.ads]?.value ?? 0) > .4;
   const ads = adsHeld || padAim;
+  updateLock(dt, ads && me.alive);
   if (gp) {
     const b = i => !!gp.buttons[i]?.pressed;
     mx += dz(gp.axes[0]); mz -= dz(gp.axes[1]);
@@ -932,6 +977,7 @@ function onMessage(m) {
 function openPause() {
   if (!joined || paused) return;
   paused = true; fireHeld = false; fireEdge = false; adsHeld = false; adsBlend = 0;
+  releaseLock();
   camera.fov = settings.fov; camera.updateProjectionMatrix();
   for (const k in keys) keys[k] = false;
   $('pause').classList.add('show');

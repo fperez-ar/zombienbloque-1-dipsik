@@ -676,12 +676,28 @@ function shoot(p, m) {
     const speed = num(w.projectileSpeed, 22);
     // Life defaults to the configured range so `range` governs projectiles too.
     const life = num(w.projectileLife, speed > 0 ? num(w.range, 200) / speed : 8);
-    rockets.push({
+    const r = {
       id: nextId++, owner: p.id, x: o[0] + fwd[0] * 0.7, y: o[1] + fwd[1] * 0.7, z: o[2] + fwd[2] * 0.7,
       vx: fwd[0] * speed, vy: fwd[1] * speed, vz: fwd[2] * speed,
       damage: w.damage * mult, radius: num(w.radius, 5.5), color: w.color || '#ff7a3d',
       life
-    });
+    };
+    if (w.homing) {
+      const z = zombies.get(+m.target);
+      if (z) {
+        const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
+        const zy = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+        const dx = z.x - r.x, dy = zy + 0.9 * s - r.y, dz = z.z - r.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 0.5) {
+          const T = Math.max(0.6, Math.min(6.5, dist / Math.max(1, speed)));
+          r.homing = true; r.target = z.id; r.guideT = T; r.grav = num(w.projectileGravity, 4.5);
+          r.vx = dx / T; r.vy = dy / T + 0.5 * r.grav * T; r.vz = dz / T;
+          r.life = Math.max(r.life, T + 1.5);
+        }
+      }
+    }
+    rockets.push(r);
     broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
     return;
   }
@@ -802,6 +818,21 @@ function stepRockets() {
   for (let i = rockets.length - 1; i >= 0; i--) {
     const r = rockets[i];
     r.life -= DT;
+    if (r.homing) {
+      const grav = r.grav ?? 4.5;
+      const z = zombies.get(r.target);
+      if (z) {
+        const cfg = items.zombies[z.type] || {}, s = cfg.scale || 1;
+        const zy = Number.isFinite(z.y) ? z.y : heightAt(map.terrain, z.x, z.z);
+        r.guideT = Math.max(0.2, r.guideT - DT);
+        const tx = z.x, ty = zy + 0.9 * s, tz = z.z;
+        // ballistic velocity needed to reach the target in the remaining time
+        const dx = (tx - r.x) / r.guideT, dy = (ty - r.y) / r.guideT + 0.5 * grav * r.guideT, dz = (tz - r.z) / r.guideT;
+        const k = 1 - Math.exp(-9 * DT);
+        r.vx += (dx - r.vx) * k; r.vy += (dy - r.vy) * k; r.vz += (dz - r.vz) * k;
+      }
+      r.vy -= grav * DT;
+    }
     const nx = r.x + r.vx * DT, ny = r.y + r.vy * DT, nz = r.z + r.vz * DT;
     const at = rocketSegmentHit(r.x, r.y, r.z, nx, ny, nz);
     if (at || r.life <= 0) {

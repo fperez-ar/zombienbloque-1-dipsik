@@ -93,6 +93,27 @@
     "spread": 0,
     "startAmmo": 10
   },
+  "homing": {
+    "adsTime": 0.4,
+    "auto": false,
+    "color": "#9dff5b",
+    "damage": 110,
+    "homing": true,
+    "len": 1.05,
+    "maxAmmo": 8,
+    "model": "rocket",
+    "name": "Homing missile",
+    "pellets": 1,
+    "pitch": 120,
+    "projectile": true,
+    "projectileSpeed": 14,
+    "radius": 2.6,
+    "range": 160,
+    "rate": 0.8,
+    "spread": 0,
+    "startAmmo": 2,
+    "projectileGravity": 4.5
+  },
   "barricade": {
     "auto": false,
     "adsTime": 0.18,

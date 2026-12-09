@@ -15,6 +15,15 @@
   #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
   #cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --col: rgba(255,255,255,.8); transition: transform .08s; }
   #cross.hit { --col: #fff; transform: scale(1.6); } #cross.head { --col: #ff3355; transform: scale(2); }
+  #cross.locking { --col: #ffd400; animation: lockTremble .09s infinite; }
+  #cross.locked { --col: #3ddc84; }
+  @keyframes lockTremble {
+    0% { transform: translate(-1.5px, 1px); }
+    25% { transform: translate(1.5px, -1px); }
+    50% { transform: translate(-1px, -1.5px); }
+    75% { transform: translate(1px, 1.5px); }
+    100% { transform: translate(0, 0); }
+  }
   #cross i { position: absolute; display: none; background: var(--col); }
   #cross .ring { width: 10px; height: 10px; margin: -5px; border: 2px solid var(--col); background: none; border-radius: 50%; box-sizing: border-box; }
   #cross .dot { width: 4px; height: 4px; margin: -2px; border-radius: 50%; }
