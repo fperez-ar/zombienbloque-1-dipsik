@@ -1140,6 +1140,7 @@ function renderKeymap() {
   }
   $('s-labels').checked = settings.labels;
   $('s-lefthand').checked = settings.leftHand;
+  $('s-touch').checked = settings.touch;
   $('s-cross').value = settings.crosshair;
 }
 function renderPadmap() {
