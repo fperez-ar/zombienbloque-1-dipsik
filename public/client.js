@@ -15,6 +15,36 @@ const waveModText = m => {
 const players = new Map(), zombies = new Map(), pickups = new Map(), rockets = new Map(), barricades = new Map();
 let roster = [];
 
+const PERKS = [
+  { id: 'tank', name: 'Tank', desc: '-20% speed, +20% health' },
+  { id: 'glass', name: 'Glass cannon', desc: '-20% health, +20% speed' },
+  { id: 'sniper', name: 'Scope lock', desc: 'FOV fixed at 60, +25% damage' },
+  { id: 'hopper', name: 'Hopper', desc: 'Cannot sprint, +50% jump' },
+  { id: 'rapid', name: 'Trigger happy', desc: '+50% fire rate, only pistol + last picked weapon' },
+  { id: 'backfire', name: 'Backfire', desc: 'Cannot move back; back button fires backwards' }
+];
+const PERK_IDS = new Set(PERKS.map(p => p.id));
+let perk = localStorage.getItem('bz-perk') || '';
+if (!PERK_IDS.has(perk)) perk = '';
+const perkName = () => PERKS.find(p => p.id === perk)?.name || '';
+const perkFov = () => perk === 'sniper' ? 60 : settings.fov;
+function renderPerks() {
+  const box = $('perks-list'); if (!box) return;
+  box.innerHTML = '';
+  for (const p of PERKS) {
+    const b = document.createElement('button');
+    b.className = 'perk' + (perk === p.id ? ' on' : '');
+    const t = document.createElement('b'); t.textContent = p.name;
+    b.append(t, document.createTextNode(p.desc));
+    b.onclick = () => {
+      perk = perk === p.id ? '' : p.id;
+      localStorage.setItem('bz-perk', perk);
+      renderPerks(); applySettings();
+    };
+    box.append(b);
+  }
+}
+
 // ---------- three.js setup ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
@@ -561,11 +591,13 @@ const saveSettings = () => localStorage.setItem('bz-settings', JSON.stringify(se
 const saveKeymap = () => localStorage.setItem('bz-keymap', JSON.stringify(keymap));
 const savePadmap = () => localStorage.setItem('bz-padmap', JSON.stringify(padmap));
 function applySettings() {
-  camera.fov = settings.fov; camera.updateProjectionMatrix();
+  camera.fov = perkFov(); camera.updateProjectionMatrix();
   scene.fog.far = settings.fog; scene.fog.near = Math.max(2, settings.fog * 0.2);
   for (const e of players.values()) if (e.lab) e.lab.visible = settings.labels;
   $('cross').className = 'x-' + settings.crosshair;
   gunMesh.scale.x = settings.leftHand ? -1 : 1;
+  const fovSlider = $('s-fov');
+  if (fovSlider) { fovSlider.disabled = perk === 'sniper'; $('s-fovv').textContent = perk === 'sniper' ? 'locked 60' : settings.fov; }
 }
 applySettings();
 function actionFor(code) {
@@ -763,7 +795,7 @@ function tryShoot(edge, yawOffset = 0) {
   const w = items.weapons[me.cur];
   if (!w || !me.alive) return;
   const now = performance.now();
-  if (now - lastShot < 1000 / w.rate) return;
+  if (now - lastShot < 1000 / (w.rate * (perk === 'rapid' ? 1.5 : 1))) return;
   if (!w.infinite && (me.ammo[me.cur] || 0) <= 0) { if (edge) beep(90, .05, 'square', .04); return; }
   lastShot = now;
   if (!w.infinite) me.ammo[me.cur]--;
@@ -794,8 +826,9 @@ function frame(now) {
   if (paused) { renderer.render(scene, camera); return; }
 
   let mx = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-  let mz = (keys.fwd ? 1 : 0) - (keys.back ? 1 : 0);
+  let mz = (keys.fwd ? 1 : 0) - (perk === 'backfire' ? 0 : (keys.back ? 1 : 0));
   let sprint = !!keys.sprint, jump = !!keys.jump;
+  if (perk === 'hopper') sprint = false;
   let padFire = false;
   const padAim = !!gp && (gp.buttons[padmap.ads]?.value ?? 0) > .4;
   const ads = adsHeld || padAim;
@@ -816,23 +849,26 @@ function frame(now) {
     padPrev = { fire: padFire, prev: b(padmap.prev), next: b(padmap.next) };
   }
   const len = Math.hypot(mx, mz);
+  const backHeld = perk === 'backfire' && (keys.back || mz < -.01);
+  if (perk === 'backfire' && mz < 0) mz = 0;
   if (len > 1) { mx /= len; mz /= len; }
   if (settings.autoAim && me.alive && (ads || fireHeld || padFire)) aimAssist(dt);
 
   if (me.alive) {
-    const speed = (sprint ? 9 : 6) * (ads ? .55 : 1);
+    const speed = (sprint ? 9 : 6) * (ads ? .55 : 1) * (me.up?.speed || 1) * (perk === 'tank' ? .8 : perk === 'glass' ? 1.2 : 1);
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rxv = Math.cos(yaw), rzv = -Math.sin(yaw);
     pos.x += (fx * mz + rxv * mx) * speed * dt;
     pos.z += (fz * mz + rzv * mx) * speed * dt;
     const gy = terrainHeight(pos.x, pos.z);
     const moon = gfx.m > 0;
     const grav = moon ? (gfx.mg > 0 ? gfx.mg : 8) : 22;
-    if (jump && pos.y <= gy + .01) vy = moon ? (gfx.mj > 0 ? gfx.mj : 8) : 7.5;
+    if (jump && pos.y <= gy + .01) vy = moon ? (gfx.mj > 0 ? gfx.mj : 8) : (perk === 'hopper' ? 11.25 : 7.5);
     vy -= grav * dt; pos.y += vy * dt;
     if (pos.y <= gy) { pos.y = gy; vy = 0; }
     collide(.4);
     const w = items.weapons[me.cur];
     if (w && ((fireEdge) || ((fireHeld || padFire) && w.auto))) tryShoot(fireEdge);
+    if (perk === 'backfire' && backHeld) tryShoot(false, Math.PI);
   }
   fireEdge = false;
 
@@ -842,7 +878,7 @@ function frame(now) {
   recoil *= Math.pow(.001, dt);
   const adsTime = Math.max(.04, +items?.weapons?.[me.cur]?.adsTime || .15);
   adsBlend = Math.max(0, Math.min(1, adsBlend + (ads ? 1 / adsTime : -1 / (adsTime * .7)) * dt));
-  const fovNow = settings.fov * (1 - .32 * adsBlend);
+  const fovNow = perkFov() * (1 - .32 * adsBlend);
   if (Math.abs(camera.fov - fovNow) > .01) { camera.fov = fovNow; camera.updateProjectionMatrix(); }
   camera.position.set(pos.x, pos.y + (me.alive ? 1.6 : .4), pos.z);
   camera.rotation.set(pitch + recoil, yaw, me.alive ? 0 : .5);
@@ -911,6 +947,7 @@ function updateHud() {
   if (gfx.m > 0) buffs.push(`Moon gravity ${gfx.m}s`);
   if (gfx.wm) buffs.push(`This wave: ${waveModText(gfx.wm)}`);
   else if (gfx.nw) buffs.push(`Next wave: ${waveModText(gfx.nw)}`);
+  if (perk) buffs.push(`Perk: ${perkName()}`);
   $('buff').textContent = buffs.join('  ');
   $('down').style.display = me.alive ? 'none' : 'block';
   $('mapname').textContent = mapName;
@@ -926,6 +963,8 @@ function onMessage(m) {
     case 'welcome':
       myId = m.id; items = m.items; arena = m.arena; obstacles = m.obstacles; terrain = m.map?.terrain || null; buildWorld(obstacles);
       mapName = m.map?.name || '';
+      perk = PERK_IDS.has(m.perk) ? m.perk : '';
+      localStorage.setItem('bz-perk', perk); renderPerks();
       if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = terrainHeight(pos.x, pos.z); }
       joined = true; $('menu').style.display = 'none'; $('hud').style.display = 'block';
       try { const pl = renderer.domElement.requestPointerLock?.(); pl?.catch?.(() => {}); } catch {}
@@ -1074,7 +1113,7 @@ $('s-aimstrength').oninput = e => { settings.autoAimStrength = +e.target.value; 
 $('s-autoaim').onchange = e => { settings.autoAim = e.target.checked; saveSettings(); };
 function connect() {
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name: $('name').value.trim() || 'Player' }));
+  ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name: $('name').value.trim() || 'Player', perk }));
   ws.onmessage = e => onMessage(JSON.parse(e.data));
   ws.onclose = () => {
     joined = false; paused = false; rebinding = null; padRebinding = null; fireHeld = false;
@@ -1093,6 +1132,7 @@ function join() {
   connect();
 }
 $('name').value = localStorage.getItem('bz-name') || '';
+renderPerks();
 $('play').addEventListener('click', join);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
 addEventListener('gamepadconnected', e => { $('status').textContent = `Gamepad detected: ${e.gamepad.id}`; });

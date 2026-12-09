@@ -70,6 +70,14 @@
   .keyrow button.listening { background: #3ddc84; border-color: #3ddc84; color: #08200f; }
   #settings { z-index: 21; }
   #confirm { z-index: 22; }
+  #perks { position: fixed; right: 18px; top: 14px; width: 300px; max-height: 92vh; overflow: auto; background: #161c26; border: 1px solid #2b3544; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; text-align: left; z-index: 11; box-shadow: 0 12px 40px rgba(0,0,0,.5); color: #7fe7ff; }
+  #perks h2 { margin: 0; font-size: 16px; letter-spacing: 2px; }
+  #perks-list { display: flex; flex-direction: column; gap: 6px; }
+  #perks .perk { text-align: left; background: #222c3a; border: 1px solid #3a4757; color: #7fe7ff; border-radius: 8px; padding: 8px 10px; cursor: pointer; font-size: 13px; line-height: 1.35; font-weight: 400; }
+  #perks .perk b { display: block; font-size: 14px; font-weight: 700; }
+  #perks .perk.on { border-color: #3ddc84; background: #1d3a2a; box-shadow: inset 0 0 0 1px #3ddc84; }
+  #perks small { opacity: .6; }
+  @media (max-width: 1100px) { #perks { position: static; width: 100%; max-width: 560px; max-height: 320px; } }
 </style>
 </head>
 <body>
@@ -78,6 +86,11 @@
   <input id="name" maxlength="16" placeholder="Your name">
   <button id="play">PLAY</button>
   <button id="menu-settings" class="secondary">SETTINGS</button>
+  <div id="perks">
+    <h2>PERKS</h2>
+    <small>Choose one modifier. Click again to remove it.</small>
+    <div id="perks-list"></div>
+  </div>
   <small>WASD move, mouse aim, click fire, right click aim down sights, Space jump, Shift sprint, 1-5 / Q / E / wheel switch weapon, Tab scoreboard, P pause menu.<br>
   Gamepad: left stick move, right stick aim, RT fire, LT aim down sights, A jump, LB/RB switch weapon, L3 sprint. Press Start to join. Buttons can be remapped in Settings.</small>
   <small><a href="/editor" style="color:#7fd0ff">Map editor</a> — import a real city square from OpenStreetMap, edit blocks, spawns, items &amp; drops.</small>

@@ -433,17 +433,21 @@ function spawnPoint() {
   if (list.length) return list[spawnCursor++ % list.length];
   return { x: 0, z: 0 };
 }
+const PERKS = new Set(['tank', 'glass', 'sniper', 'hopper', 'rapid', 'backfire']);
+const perkHpMul = perk => perk === 'tank' ? 1.2 : perk === 'glass' ? 0.8 : 1;
 function resetPlayer(p, full) {
-  p.hp = 100; p.alive = true;
-  const s = spawnPoint();
-  p.pos = [s.x, heightAt(map.terrain, s.x, s.z), s.z];
+  p.alive = true;
   if (full) {
+    p.maxHp = 100 * perkHpMul(p.perk); p.up = { speed: 1, health: 1, drop: 1 };
     p.weapons = { pistol: true }; p.ammo = {}; p.cur = 'pistol';
     p.score = 0; p.kills = 0;
   }
+  p.hp = p.maxHp;
+  const s = spawnPoint();
+  p.pos = [s.x, heightAt(map.terrain, s.x, s.z), s.z];
 }
-function newPlayer(ws, name) {
-  const p = { id: nextId++, ws, name: String(name || 'Player').slice(0, 16) || 'Player', yaw: 0, pitch: 0, lastShot: 0 };
+function newPlayer(ws, name, perk) {
+  const p = { id: nextId++, ws, name: String(name || 'Player').slice(0, 16) || 'Player', yaw: 0, pitch: 0, lastShot: 0, perk: PERKS.has(perk) ? perk : '' };
   resetPlayer(p, true);
   return p;
 }
@@ -636,6 +640,9 @@ function applyPickup(p, key) {
     case 'weapon': {
       const wd = items.weapons[def.weapon];
       if (!wd) return true;
+      if (p.perk === 'rapid') for (const k of Object.keys(p.weapons)) {
+        if (k !== 'pistol' && k !== def.weapon) { delete p.weapons[k]; delete p.ammo[k]; }
+      }
       p.weapons[def.weapon] = true;
       p.ammo[def.weapon] = Math.min(wd.maxAmmo, (p.ammo[def.weapon] || 0) + (def.ammo ?? wd.startAmmo));
       p.cur = def.weapon; break;
@@ -660,13 +667,13 @@ function shoot(p, m) {
   const w = items.weapons[p.cur];
   if (!p.alive || !w) return;
   const now = Date.now();
-  if (now - p.lastShot < (1000 / w.rate) * 0.8) return;
+  if (now - p.lastShot < (1000 / (w.rate * (p.perk === 'rapid' ? 1.5 : 1))) * 0.8) return;
   if (!w.infinite) { if ((p.ammo[p.cur] || 0) <= 0) return; p.ammo[p.cur]--; }
   p.lastShot = now;
   const yaw = num(m.yaw, p.yaw), pitch = Math.max(-1.55, Math.min(1.55, num(m.pitch, p.pitch)));
   const o = [p.pos[0], p.pos[1] + 1.6, p.pos[2]];
   const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
-  const mult = now < gfx.dmgUntil ? gfx.dmgMult : 1;
+  const mult = (now < gfx.dmgUntil ? gfx.dmgMult : 1) * (p.perk === 'sniper' ? 1.25 : 1);
   if (w.place) {
     if (!placeBarricade(p, w, o, fwd, yaw)) { if (!w.infinite) p.ammo[p.cur]++; return; }
     broadcast({ t: 'fx', id: p.id, from: o, to: [], w: p.cur });
@@ -1003,8 +1010,8 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'join' && !p) {
-      p = newPlayer(ws, m.name); players.set(p.id, p);
-      send(p, { t: 'welcome', id: p.id, items, obstacles, arena, map: { id: activeId, name: map.name, size: map.size, terrain: map.terrain }, spawn: spawnPoint() });
+      p = newPlayer(ws, m.name, m.perk); players.set(p.id, p);
+      send(p, { t: 'welcome', id: p.id, perk: p.perk, items, obstacles, arena, map: { id: activeId, name: map.name, size: map.size, terrain: map.terrain }, spawn: spawnPoint() });
       toast(`${p.name} joined`);
       return;
     }
