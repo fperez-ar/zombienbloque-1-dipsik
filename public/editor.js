@@ -22,6 +22,38 @@ const PALETTE = [...OBST, '#6b7280', '#3d434d', '#26506b', '#c2a83e', '#8e44ad',
 const colorOf = b => b.color || (b.kind === 'building' ? OBST[(b.c || 0) % OBST.length] : (KIND_FILL[b.kind] || '#444'));
 const SNAP = 1;
 
+/* ---------- hint tooltips (250 ms delay) ---------- */
+const HINT_DELAY = 250;
+const hintBox = document.createElement('div');
+hintBox.id = 'hinttip';
+hintBox.hidden = true;
+document.body.appendChild(hintBox);
+let hintTimer = 0, hintAnchor = null;
+function hideHint() { clearTimeout(hintTimer); hintTimer = 0; hintBox.hidden = true; }
+function showHint(el) {
+  hintBox.textContent = el.dataset.hint;
+  hintBox.hidden = false;
+  const r = el.getBoundingClientRect(), bw = hintBox.offsetWidth, bh = hintBox.offsetHeight;
+  let top = r.bottom + 6, left = Math.min(r.left, innerWidth - bw - 8);
+  if (top + bh > innerHeight - 8) top = r.top - bh - 6;
+  hintBox.style.left = Math.max(8, left) + 'px';
+  hintBox.style.top = Math.max(8, top) + 'px';
+}
+document.addEventListener('mouseover', e => {
+  const el = e.target.closest('[data-hint]');
+  if (el === hintAnchor) return;
+  hideHint();
+  hintAnchor = el;
+  if (el) hintTimer = setTimeout(() => { if (hintAnchor === el && el.isConnected) showHint(el); }, HINT_DELAY);
+});
+document.addEventListener('mouseout', e => {
+  const el = e.target.closest('[data-hint]');
+  if (!el || (e.relatedTarget && el.contains(e.relatedTarget))) return;
+  hintAnchor = null; hideHint();
+});
+document.addEventListener('mousedown', () => { hintAnchor = null; hideHint(); }, true);
+addEventListener('scroll', hideHint, true);
+
 /* ---------- utils ---------- */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const snap = v => Math.round(v / SNAP) * SNAP;
@@ -912,6 +944,98 @@ async function openMaps() {
 }
 
 /* ---------- items & drops editor ---------- */
+const FIELD_HINTS = {
+  weapons: {
+    name: 'Display name shown in the HUD.',
+    damage: 'Damage per bullet (or per pellet).',
+    rate: 'Shots per second.',
+    pellets: 'Bullets fired per shot (1 = single bullet).',
+    spread: 'Aim cone in radians (0 = perfect accuracy).',
+    range: 'Maximum hit distance in meters.',
+    auto: 'Hold fire to keep shooting.',
+    infinite: 'Never consumes or requires ammo.',
+    startAmmo: 'Ammo in the magazine when the weapon is first picked up.',
+    maxAmmo: 'Maximum reserve ammo.',
+    adsTime: 'Seconds to aim down sights.',
+    color: 'Weapon body color.',
+    len: 'Barrel length in meters.',
+    pitch: 'Muzzle kick / recoil in degrees.',
+    model: 'Optional 3D model id.',
+    projectile: 'Fire a projectile instead of a hitscan ray.',
+    projectileSpeed: 'Projectile speed in m/s.',
+    projectileGravity: 'Projectile gravity drop.',
+    radius: 'Explosion radius in meters.',
+    homing: 'Projectile homing strength.',
+    place: 'Firing this weapon places a barricade in the world instead of shooting.',
+    placeRange: 'Maximum placement distance in meters.',
+    hp: 'Barricade health.',
+    w: 'Barricade width in meters.',
+    d: 'Barricade thickness in meters.',
+    h: 'Barricade height in meters.'
+  },
+  zombies: {
+    hp: 'Health multiplier relative to the base zombie.',
+    speed: 'Movement speed multiplier.',
+    damage: 'Damage per hit to the player.',
+    scale: 'Model scale.',
+    score: 'Points awarded on kill.',
+    dropMult: 'Drop chance multiplier.',
+    color: 'Body color.',
+    minWave: 'First wave this type can spawn.',
+    weight: 'Base spawn weight (relative to other types).',
+    weightPerWave: 'Spawn weight added per wave.',
+    maxWeight: 'Cap for the spawn weight.',
+    model: '3D model id.',
+    fly: 'Flying zombie.',
+    altMin: 'Minimum cruise altitude in meters.',
+    altMax: 'Maximum cruise altitude in meters.',
+    diveAlt: 'Altitude while diving at the player.',
+    climbMin: 'Minimum seconds to climb to cruise altitude.',
+    climbMax: 'Maximum seconds to climb to cruise altitude.',
+    wing: 'Wing color.',
+    beak: 'Beak color.',
+    mane: 'Mane color.',
+    behavior: 'AI behavior id (e.g. charge).',
+    chargeDelay: 'Seconds of wind-up before a charge.',
+    chargeDuration: 'Seconds a charge lasts.',
+    chargeRange: 'Distance in meters that triggers a charge.',
+    chargeSpeed: 'Movement speed during a charge.',
+    cooldown: 'Seconds between attacks.',
+    fleeDistance: 'Distance in meters at which it starts fleeing.',
+    fleeJitter: 'Random offset added to flee direction.',
+    fleeSpeed: 'Movement speed while fleeing.',
+    headHeight: 'Head height offset in meters.',
+    hitWidth: 'Hitbox width in meters.',
+    hitHeight: 'Hitbox height in meters.',
+    hitDepth: 'Hitbox depth in meters.',
+    hitRange: 'Melee reach in meters.'
+  },
+  pickups: {
+    type: 'Pickup kind: health, ammo, powerup, upgrade or weapon.',
+    label: 'Text shown in the HUD and on the pickup.',
+    color: 'Pickup color.',
+    amount: 'Health or ammo restored.',
+    ammo: 'Flat ammo granted.',
+    fraction: 'Fraction of the ammo reserve refilled (0.5 = 50%).',
+    duration: 'Effect duration in seconds.',
+    effect: 'Effect id applied on pickup.',
+    mult: 'Damage multiplier while active.',
+    slow: 'Time scale while slowed (0.35 = 35% speed).',
+    gravity: 'Gravity applied during the effect.',
+    jump: 'Jump strength applied during the effect.',
+    pct: 'Stat increase as a fraction (0.05 = +5%).',
+    stat: 'Stat modified by the upgrade (health, drop, speed...).',
+    target: 'Zombie type targeted by the effect.',
+    weapon: 'Weapon granted or refilled by the pickup.'
+  },
+  drops: {
+    baseChance: 'Chance per killed zombie to drop anything.',
+    lifetime: 'Seconds a dropped pickup stays on the ground.',
+    item: 'Pickup id from the Pickups panel.',
+    weight: 'Relative drop weight.',
+    minWave: 'First wave this drop can appear.'
+  }
+};
 $('btn-items').onclick = openItems;
 async function openItems() {
   try { S.items = await api('/api/items'); } catch (e) { return toast('Cannot load items: ' + e.message); }
@@ -920,26 +1044,51 @@ async function openItems() {
   $('pbody').onclick = null;
   $('multi-title').textContent = 'Items & drops (items/)';
   $('multi-foot').innerHTML = `<span id="itstatus" style="margin-right:10px;opacity:.7;font-size:12px"></span>
-    <button id="multi-close">Close</button><button id="multi-save" class="primary">Save items/</button>`;
+    <button id="multi-close">Close</button><button id="multi-save" class="primary">Save items</button>`;
   const root = $('multi-panels');
   $('multi-close').onclick = closeModal;
+
+  const collapsedCards = new Set();
+  const collapsedPanels = new Set();
 
   function addPanel(title, width) {
     const p = document.createElement('div');
     p.className = 'panel';
     p.style.width = width + 'px';
-    p.innerHTML = `<header><h2>${title}</h2></header><div class="body"></div>`;
+    p.innerHTML = `<header><button class="tog" title="Collapse / expand panel">▾</button><h2>${title}</h2></header><div class="body"></div>`;
     root.appendChild(p);
+    const tog = p.querySelector('.tog');
+    const sync = () => {
+      const c = collapsedPanels.has(title);
+      p.classList.toggle('collapsed', c);
+      tog.textContent = c ? '▸' : '▾';
+    };
+    const flip = () => { collapsedPanels.has(title) ? collapsedPanels.delete(title) : collapsedPanels.add(title); sync(); };
+    tog.onclick = flip;
+    p.querySelector('header').onclick = e => { if (e.target.tagName !== 'BUTTON') flip(); };
+    sync();
     return p.querySelector('.body');
   }
 
-  function card(items, key, delFn) {
+  function card(items, key, delFn, hints = {}, pid = '') {
     const d = document.createElement('div');
     d.className = 'card';
+    const cid = pid + '/' + key;
     const head = document.createElement('div');
     head.className = 'chead';
+    const tog = document.createElement('button');
+    tog.className = 'tog';
+    tog.title = 'Collapse / expand';
+    const syncTog = () => {
+      const c = collapsedCards.has(cid);
+      d.classList.toggle('collapsed', c);
+      tog.textContent = c ? '▸' : '▾';
+    };
+    tog.onclick = () => { collapsedCards.has(cid) ? collapsedCards.delete(cid) : collapsedCards.add(cid); syncTog(); };
+    head.onclick = e => { if (e.target === head) tog.onclick(); };
     const nameInp = document.createElement('input');
     nameInp.value = key;
+    nameInp.dataset.hint = 'Unique id used by drops, spawns and code. Letters, digits and _ only.';
     nameInp.onchange = () => {
       const nk = nameInp.value.trim().replace(/[^a-zA-Z0-9_]/g, '_');
       if (!nk || nk === key) { nameInp.value = key; return; }
@@ -947,19 +1096,24 @@ async function openItems() {
       items[nk] = items[key];
       delete items[key];
       IT.drops.table.forEach(r => { if (r.item === key) r.item = nk; });
+      if (collapsedCards.delete(cid)) collapsedCards.add(pid + '/' + nk);
       renderAll();
     };
     const del = document.createElement('button');
     del.className = 'danger'; del.textContent = '✕';
     del.onclick = () => { delFn(key); renderAll(); };
-    head.append(nameInp, del);
+    head.append(tog, nameInp, del);
     d.appendChild(head);
     const obj = items[key];
     const grid = document.createElement('div');
     grid.className = 'grid';
     for (const k of Object.keys(obj)) {
       const lab = document.createElement('label');
-      lab.textContent = k;
+      const hint = hints[k];
+      const txt = document.createElement('span');
+      txt.textContent = k;
+      if (hint) { txt.dataset.hint = hint; lab.dataset.hint = hint; txt.className = 'hinttip'; }
+      lab.appendChild(txt);
       let inp;
       if (typeof obj[k] === 'boolean') { inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = obj[k]; }
       else if (typeof obj[k] === 'number') { inp = document.createElement('input'); inp.type = 'number'; inp.step = 'any'; inp.value = obj[k]; }
@@ -982,6 +1136,7 @@ async function openItems() {
       }
       else if (k === 'color' || /colou?r$/i.test(k) || k === 'mane' || k === 'wing' || k === 'beak') { inp = document.createElement('input'); inp.type = 'color'; inp.value = obj[k]; }
       else { inp = document.createElement('input'); inp.value = obj[k]; }
+      if (hint) inp.dataset.hint = hint;
       inp.oninput = () => {
         if (inp.type === 'checkbox') obj[k] = inp.checked;
         else if (inp.type === 'number') obj[k] = +inp.value;
@@ -990,20 +1145,21 @@ async function openItems() {
       lab.appendChild(inp); grid.appendChild(lab);
     }
     d.appendChild(grid);
+    syncTog();
     return d;
   }
 
-  function renderDrops(body) {
-    body.innerHTML = `<div class="grid"><label>baseChance<input id="dc" type="number" step=".01" value="${IT.drops.baseChance}"></label>
-      <label>lifetime (s)<input id="dl" type="number" value="${IT.drops.lifetime}"></label></div>
+  function renderDrops(body, pid = 'drops') {
+    body.innerHTML = `<div class="grid"><label data-hint="${FIELD_HINTS.drops.baseChance}"><span class="hinttip" data-hint="${FIELD_HINTS.drops.baseChance}">baseChance</span><input id="dc" type="number" step=".01" value="${IT.drops.baseChance}"></label>
+      <label data-hint="${FIELD_HINTS.drops.lifetime}"><span class="hinttip" data-hint="${FIELD_HINTS.drops.lifetime}">lifetime (s)</span><input id="dl" type="number" value="${IT.drops.lifetime}"></label></div>
       <div id="drows" style="margin-top:10px"></div>`;
     const drows = body.querySelector('#drows');
     IT.drops.table.forEach((row, i) => {
       const r = document.createElement('div');
       r.className = 'droprow';
-      r.innerHTML = `<select>${Object.keys(IT.pickups).map(k => `<option ${row.item === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
-        <input type="number" value="${row.weight ?? 1}" title="weight">
-        <input type="number" value="${row.minWave ?? 0}" title="minWave">
+      r.innerHTML = `<select data-hint="${FIELD_HINTS.drops.item}">${Object.keys(IT.pickups).map(k => `<option ${row.item === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
+        <input type="number" value="${row.weight ?? 1}" data-hint="${FIELD_HINTS.drops.weight}">
+        <input type="number" value="${row.minWave ?? 0}" data-hint="${FIELD_HINTS.drops.minWave}">
         <button class="danger">✕</button>`;
       const [sel, w, mw, del] = r.querySelectorAll('select,input,button');
       sel.onchange = () => row.item = sel.value;
@@ -1020,8 +1176,8 @@ async function openItems() {
     body.querySelector('#dl').oninput = e => IT.drops.lifetime = +e.target.value;
   }
 
-  function renderList(body, items, addFn) {
-    for (const key of Object.keys(items)) body.appendChild(card(items, key, k => delete items[k]));
+  function renderList(body, items, addFn, hints = {}, pid = '') {
+    for (const key of Object.keys(items)) body.appendChild(card(items, key, k => delete items[k], hints, pid));
     const add = document.createElement('button');
     add.textContent = '+ new';
     add.onclick = () => { addFn(); renderAll(); };
@@ -1030,19 +1186,19 @@ async function openItems() {
 
   function renderAll() {
     root.innerHTML = '';
-    renderDrops(addPanel('Drops', 300));
+    renderDrops(addPanel('Drops', 300), 'drops');
     renderList(addPanel('Pickups', 360), IT.pickups, () => {
       let n = 1; while (IT.pickups['new_item' + n]) n++;
       IT.pickups['new_item' + n] = { type: 'health', amount: 25, color: '#ffaa33', label: 'New item' };
-    });
+    }, FIELD_HINTS.pickups, 'pickups');
     renderList(addPanel('Zombies', 400), IT.zombies, () => {
       let n = 1; while (IT.zombies['new_zombie' + n]) n++;
       IT.zombies['new_zombie' + n] = { hp: 1, speed: 1, damage: 8, scale: 1, score: 60, dropMult: 1, color: '#7aa35c', minWave: 1, weight: 0.05, weightPerWave: 0.02, maxWeight: 0.2 };
-    });
+    }, FIELD_HINTS.zombies, 'zombies');
     renderList(addPanel('Weapons', 460), IT.weapons, () => {
       let n = 1; while (IT.weapons['new_weapon' + n]) n++;
       IT.weapons['new_weapon' + n] = { name: 'New weapon', damage: 20, rate: 5, pellets: 1, spread: .02, range: 50, auto: false, infinite: false, startAmmo: 60, maxAmmo: 180, adsTime: .2, color: '#cccccc', len: .6, pitch: 250 };
-    });
+    }, FIELD_HINTS.weapons, 'weapons');
   }
   renderAll();
 
