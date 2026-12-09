@@ -825,7 +825,7 @@ function renderInsp(light) {
       <div class="row"><label>color</label><input data-k="color" type="color" value="${colorOf(o)}" style="flex:1;padding:2px;height:26px"><button data-act="color-auto" title="Reset to automatic color">auto</button></div>
       <div class="swatches">${PALETTE.map(c => `<button data-act="color" data-c="${c}" style="background:${c}" class="${(o.color || '').toLowerCase() === c ? 'on' : ''}" title="${c}"></button>`).join('')}</div>
       <div class="row" style="gap:8px;margin-top:10px"><button data-act="dup" style="flex:1">Duplicate</button><button data-act="del" class="danger" style="flex:1">Delete</button></div>
-      <div class="hintline">kind → height auto-set. Buildings can render a 3D model (scaled to w × h × d). Road/water are non-solid. Drag the circle handle or press R to rotate (Alt = free angle, Shift+R = 90°).</div>`;
+      <div class="hintline">kind → height auto-set. Buildings can render a 3D model (scaled to w × h × d); stairs models are walkable. Road/water are non-solid. Drag the circle handle or press R to rotate (Alt = free angle, Shift+R = 90°).</div>`;
   } else if (S.selKind === 'player') {
     h = `<h3>Player spawn</h3>${row('x', 'x', r2(o.x), 'number', .5)}${row('z', 'z', r2(o.z), 'number', .5)}
       <div class="row" style="margin-top:10px"><button data-act="del" class="danger" style="flex:1">Delete</button></div>`;

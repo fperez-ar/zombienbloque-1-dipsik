@@ -59,7 +59,7 @@ const BUILDING_MODELS = new Set([
   'house_a', 'house_b', 'apartment', 'office', 'store',
   'house_a_brick', 'house_a_timber', 'house_b_attic', 'house_b_porch',
   'apartment_slab', 'apartment_balcony', 'office_glass', 'office_brick',
-  'store_cafe', 'store_auto'
+  'store_cafe', 'store_auto', 'stairs'
 ]);
 
 function num(v, d = 0) { return Number.isFinite(+v) ? +v : d; }

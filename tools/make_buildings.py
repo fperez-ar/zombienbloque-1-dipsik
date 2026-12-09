@@ -58,6 +58,18 @@ def prism(loc, size, material, axis='X'):
     bpy.context.collection.objects.link(o)
     o.location = loc; o.data.materials.append(material); PARTS.append(o); return o
 
+def wedge(loc, size, material):
+    """Right triangular prism: size = (x thickness, y depth, z height).
+    Vertical back at +Y, slope from -Y base to +Y top."""
+    lx, ly, lz = size[0] / 2, size[1] / 2, size[2]
+    v = [(-lx, -ly, 0), (lx, -ly, 0), (lx, ly, 0), (-lx, ly, 0),
+         (-lx, ly, lz), (lx, ly, lz)]
+    f = [(0, 1, 2, 3), (0, 1, 5, 4), (2, 5, 4, 3), (0, 4, 3), (1, 2, 5)]
+    me = bpy.data.meshes.new('wedge'); me.from_pydata(v, [], f); me.update()
+    o = bpy.data.objects.new('wedge', me)
+    bpy.context.collection.objects.link(o)
+    o.location = loc; o.data.materials.append(material); PARTS.append(o); return o
+
 WALL   = lambda c: mat('wall_' + c.strip('#'), c, 0.0, 0.9)
 TRIM   = lambda c='#d8d2c4': mat('trim_' + c.strip('#'), c, 0.0, 0.8)
 ROOF   = lambda c='#7d4238': mat('roof_' + c.strip('#'), c, 0.0, 0.85)
@@ -105,6 +117,19 @@ def fit_unit(name):
     path = os.path.join(OUT, name + '.glb')
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_apply=True)
     print(f'{name}: {len(o.data.polygons)} polys -> {path}')
+
+# ---- S1: placeable stairs (walkable ramp in the client) ----------------
+def stairs():
+    """Flight rises toward Blender +Y: enter at the low front (-Y)."""
+    C, E = CONC(), TRIM('#b8b2a5')
+    n = 8
+    tread = 1.0 / n
+    for i in range(n):
+        top = (i + 1) / n
+        y = -.5 + tread * (i + .5)
+        box((0, y, top / 2), (.88, tread, top), C)
+    for s in (-1, 1):
+        wedge((s * .47, 0, 0), (.06, 1.0, 1.0), E)
 
 # ---- Building A: small gable house -------------------------------------
 def house_a():
@@ -591,6 +616,6 @@ for name, fn in [('house_a', house_a), ('house_b', house_b), ('apartment', apart
                  ('house_b_attic', house_b_attic), ('house_b_porch', house_b_porch),
                  ('apartment_slab', apartment_slab), ('apartment_balcony', apartment_balcony),
                  ('office_glass', office_glass), ('office_brick', office_brick),
-                 ('store_cafe', store_cafe), ('store_auto', store_auto)]:
+                 ('store_cafe', store_cafe), ('store_auto', store_auto), ('stairs', stairs)]:
     clear(); fn(); fit_unit(name)
 print('DONE')

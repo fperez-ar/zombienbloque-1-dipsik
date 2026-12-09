@@ -271,12 +271,18 @@ Building models live in `public/models/buildings/` and are built by
 | `store` | Building E — corner store |
 | `store_cafe` | Building E2 — cafe with striped awning |
 | `store_auto` | Building E3 — auto shop with pumps |
+| `stairs` | Stairs — walkable flight (rise toward the block back) |
 
 Each model is normalized to a 1×1 footprint, base `z = 0`, height `z = 1`, front
 along Blender `-Y`. The game scales it by the block `w × h × d`. Select a model
 per block in the inspector; **Block (default)** keeps the plain box. Ids are
 whitelisted in `server.js` and listed in `public/buildings.js` (keep the three in
 sync). Models missing at load time fall back to the box.
+
+`stairs` is the only model with physics: the client treats its footprint as a
+ramp, so players walk up from the low (`+Z` local) edge and can stand on the
+top. Rise and run scale with the block `w × h × d`; zombies still collide with
+the full block.
 
 ## Maps
 **Maps…** lists them, creates a blank one, loads one into the editor, sets the

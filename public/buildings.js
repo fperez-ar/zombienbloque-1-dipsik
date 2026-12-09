@@ -15,5 +15,6 @@ export const BUILDING_MODELS = [
   { id: 'office_glass', label: 'Building D2 — glass tower' },
   { id: 'office_brick', label: 'Building D3 — brick offices' },
   { id: 'store_cafe', label: 'Building E2 — cafe' },
-  { id: 'store_auto', label: 'Building E3 — auto shop' }
+  { id: 'store_auto', label: 'Building E3 — auto shop' },
+  { id: 'stairs', label: 'Stairs — walkable flight' }
 ];

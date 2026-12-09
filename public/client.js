@@ -863,16 +863,39 @@ function updateLock(dt, aiming) {
 // ---------- player physics ----------
 const pos = { x: 0, y: 0, z: 0 };
 let vy = 0;
+const STEP_UP = .55;   // max step / ramp rise the player climbs without jumping
+function stairTop(b, x, z) {
+  const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const wx = x - b.x, wz = z - b.z;
+  const lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
+  if (Math.abs(lx) > b.w / 2 || Math.abs(lz) > b.d / 2) return -Infinity;
+  // model rises toward local -Z (low edge at +Z)
+  return (b.y || 0) + b.h * (0.5 - lz / b.d);
+}
+function walkHeight(x, z, y) {
+  let g = terrainHeight(x, z);
+  for (const b of obstacles) {
+    if (b.model !== 'stairs') continue;
+    const h = stairTop(b, x, z);
+    if (h <= y + STEP_UP && h > g) g = h;
+  }
+  return g;
+}
 function collide(r) {
   for (const b of obstacles) {
     if (b.solid === false) continue;
-    const base = b.y || 0;
-    if (pos.y >= base + b.h - 0.05) continue;
-    if (base > pos.y + 1.7) continue;
     const a = (b.rot || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
     const wx = pos.x - b.x, wz = pos.z - b.z;
     let lx = wx * ca + wz * sa, lz = -wx * sa + wz * ca;
     const hx = b.w / 2, hz = b.d / 2;
+    if (b.model === 'stairs') {
+      // climbable ramp: only block when the surface is too high to step onto
+      const cz = Math.max(-hz, Math.min(lz, hz));
+      if ((b.y || 0) + b.h * (0.5 - cz / b.d) <= pos.y + STEP_UP) continue;
+    }
+    const base = b.y || 0;
+    if (pos.y >= base + b.h - 0.05) continue;
+    if (base > pos.y + 1.7) continue;
     const cx = Math.max(-hx, Math.min(lx, hx)), cz = Math.max(-hz, Math.min(lz, hz));
     const dx = lx - cx, dz2 = lz - cz, d2 = dx * dx + dz2 * dz2;
     if (d2 < r * r) {
@@ -964,12 +987,13 @@ function frame(now) {
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rxv = Math.cos(yaw), rzv = -Math.sin(yaw);
     pos.x += (fx * mz + rxv * mx) * speed * dt;
     pos.z += (fz * mz + rzv * mx) * speed * dt;
-    const gy = terrainHeight(pos.x, pos.z);
+    const gy = walkHeight(pos.x, pos.z, pos.y);
     const moon = gfx.m > 0;
     const grav = moon ? (gfx.mg > 0 ? gfx.mg : 8) : 22;
     if (jump && pos.y <= gy + .01) vy = moon ? (gfx.mj > 0 ? gfx.mj : 8) : (perk === 'hopper' ? 11.25 : 7.5);
     vy -= grav * dt; pos.y += vy * dt;
-    if (pos.y <= gy) { pos.y = gy; vy = 0; }
+    const climb = gy > terrainHeight(pos.x, pos.z) + 1e-6;
+    if (pos.y <= gy || (climb && vy <= 0 && pos.y - gy <= STEP_UP)) { pos.y = gy; vy = 0; }
     collide(.4);
     const w = items.weapons[me.cur];
     if (w && ((fireEdge) || ((fireHeld || padFire) && w.auto))) tryShoot(fireEdge);
