@@ -9,6 +9,14 @@ const { buildTerrain, heightAt } = require('./terrain');
 const { buildAccurateBuildings } = require('./blosm');
 const { stepZombie, flyAlt } = require('./src/zombies');
 
+// public/metrics.js is an ES module; require() of ESM needs Node >= 22.12
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 12)) {
+  console.error(`Node >= 22.12 required, running ${process.versions.node}. Run "nvm use" (see .nvmrc).`);
+  process.exit(1);
+}
+const { WALK_IN, MIN_STOREY, STEP_UP } = require('./public/metrics.js');
+
 const PORT = +process.env.PORT || 3000;
 const LOG_LEVEL = (process.env.LOG_LEVEL || 'info').toLowerCase();
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
@@ -67,9 +75,6 @@ const BUILDING_MODELS = new Set([
    client reads. Front of the model is local +Z; boxes are built in world units.
    Keep this in sync with enterGeom() in public/client.js. */
 const ENTERABLE = require('./public/buildings.enter.json');
-const WALK_IN = 1.7;   // an opening must be this tall to walk through
-const MIN_STOREY = 2.3;   // shortest interior storey (keep in sync with client.js)
-const STEP_UP = 0.55;     // max step/ramp rise a walker climbs (keep in sync with client.js)
 const PLAYER_EYE = 1.6;   // camera height above a player's feet
 const GRID_CELL = 8;      // obstacle index cell size, meters
 const enterCache = new WeakMap();

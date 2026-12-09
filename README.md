@@ -5,6 +5,8 @@ editor that builds playable levels from real OpenStreetMap data.
 
 ## Run
 
+Requires Node >= 22.12 (`.nvmrc` pins 24; `nvm use`).
+
     npm install
     npm start
 
