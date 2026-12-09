@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 maps/
 coverage/
+.DS_Store
+key.pem
+cert.pem
