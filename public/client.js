@@ -684,7 +684,7 @@ addEventListener('mousemove', e => {
 });
 addEventListener('wheel', e => { if (joined && !paused) cycleWeapon(Math.sign(e.deltaY)); });
 document.addEventListener('pointerlockchange', () => {
-  $('hint').style.display = joined && !paused && !document.pointerLockElement ? 'block' : 'none';
+  $('hint').style.display = joined && !paused && !settings.touch && !document.pointerLockElement ? 'block' : 'none';
   if (!document.pointerLockElement) { fireHeld = false; adsHeld = false; }
 });
 function selectWeapon(id) {
