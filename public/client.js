@@ -1044,7 +1044,8 @@ function onMessage(m) {
       localStorage.setItem('bz-perk', perk); renderPerks();
       if (m.spawn) { spawnPos = m.spawn; pos.x = m.spawn.x; pos.z = m.spawn.z; pos.y = terrainHeight(pos.x, pos.z); }
       joined = true; $('menu').style.display = 'none'; $('hud').style.display = 'block';
-      try { const pl = renderer.domElement.requestPointerLock?.(); pl?.catch?.(() => {}); } catch {}
+      applyTouchUi();
+      if (!settings.touch) { try { const pl = renderer.domElement.requestPointerLock?.(); pl?.catch?.(() => {}); } catch {} }
       break;
     case 'items': items = m.items; shownWeapon = ''; break;
     case 'restart':
